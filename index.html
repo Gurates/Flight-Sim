@@ -24,6 +24,11 @@
   .logo b { font-weight: 700; color: #7affc1; }
   .sub { opacity: .55; letter-spacing: 3px; font-size: 12px; margin: 4px 0 28px; }
   .sect { margin-bottom: 22px; }
+  .tabs { display: flex; gap: 2px; margin: 0 0 22px; border-bottom: 1px solid rgba(255,255,255,.1); }
+  .tabs button { background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; color: #e8eef5; opacity: .55; padding: 10px 16px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; font-weight: 600; cursor: pointer; }
+  .tabs button:hover { opacity: .85; }
+  .tabs button.sel { opacity: 1; border-color: #7affc1; }
+  #startBtn { position: sticky; bottom: 0; box-shadow: 0 -12px 24px rgba(5,8,12,.6); }
   .sect h3 { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; opacity: .55; margin: 0 0 10px; font-weight: 600; }
   .cards { display: flex; flex-direction: column; gap: 8px; }
   .card { padding: 12px 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; cursor: pointer; transition: all .15s; }
@@ -55,6 +60,24 @@
   #stats { font-size: 13px; opacity: .8; margin: 10px 0; line-height: 1.6; }
   #hint { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: rgba(0,0,0,.5); padding: 6px 14px; border-radius: 4px; font-size: 12px; z-index: 10; pointer-events: none; transition: opacity 1s; }
 </style>
+<script>
+window.__fsimTerrain = new Promise((res) => {
+  try {
+    const q = (JSON.parse(localStorage.getItem('fsim-settings') || '{}').quality) || 'medium';
+    const N = { low: 448, medium: 640, high: 896 }[q] || 640;
+    const K = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+    const grid = new Float32Array((N + 1) * (N + 1));
+    let left = K;
+    for (let k = 0; k < K; k++) {
+      const j0 = Math.floor(k * (N + 1) / K), j1 = Math.floor((k + 1) * (N + 1) / K) - 1;
+      const w = new Worker('js/heights.worker.js', { type: 'module' });
+      w.onmessage = (e) => { grid.set(e.data.grid, e.data.j0 * (N + 1)); w.terminate(); if (--left === 0) res({ N, grid }); };
+      w.onerror = () => { w.terminate(); res(null); };
+      w.postMessage({ N, j0, j1 });
+    }
+  } catch (e) { res(null); }
+});
+</script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -77,6 +100,10 @@
   <div class="menu-left">
     <h1 class="logo">F<b>SIM</b></h1>
     <div class="sub">JET SAVAŞ SİMÜLATÖRÜ</div>
+
+    <div class="tabs" id="menuTabs"><button data-t="flight" class="sel">Uçuş</button><button data-t="settings">Ayarlar</button><button data-t="controls">Kontroller</button></div>
+
+    <div class="tab" data-t="flight">
 
     <div class="sect">
       <h3>Uçak</h3>
@@ -112,8 +139,11 @@
       </div>
     </div>
 
+    </div>
+
+    <div class="tab hidden" data-t="settings">
     <div class="sect">
-      <h3>Ayarlar</h3>
+      <h3>Görüntü ve kontrol</h3>
       <div class="row"><label>Kontrol</label>
         <div class="seg" id="ctrlSeg"><button data-v="mouse" class="sel">Fare ile nişan</button><button data-v="kb">Klavye</button></div>
       </div>
@@ -127,11 +157,20 @@
         <div class="seg" id="kcSeg"><button data-v="on">Açık</button><button data-v="off">Kapalı</button></div>
       </div>
     </div>
+    <div class="sect">
+      <h3>Ses</h3>
+      <div class="row"><label>Ses seviyesi</label>
+        <div class="seg" id="volSeg"><button data-v="off">Kapalı</button><button data-v="low">Düşük</button><button data-v="normal">Normal</button><button data-v="high">Yüksek</button></div>
+      </div>
+      <div class="row"><label>Menü müziği</label>
+        <div class="seg" id="musSeg"><button data-v="on">Açık</button><button data-v="off">Kapalı</button></div>
+      </div>
+    </div>
+    </div>
 
-    <button class="btn primary" id="startBtn">BAŞLA</button>
-
-    <div class="sect" style="margin-top:24px">
-      <h3>Kontroller</h3>
+    <div class="tab hidden" data-t="controls">
+    <div class="sect">
+      <h3>Klavye ve fare</h3>
       <div class="help">
         <kbd>W</kbd>/<kbd>S</kbd> burun aşağı/yukarı<br>
         <kbd>A</kbd>/<kbd>D</kbd> tonoz (roll)<br>
@@ -154,6 +193,9 @@
         <kbd>Esc</kbd> duraklat
       </div>
     </div>
+    </div>
+
+    <button class="btn primary" id="startBtn">BAŞLA</button>
   </div>
 </div>
 

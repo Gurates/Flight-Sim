@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AIRCRAFT, AIRCRAFT_IDS, DIFFICULTY } from './data.js';
 import { loadBuildingAssets } from './buildings.js';
 import { World, RUNWAY, WORLD, TIME_PRESETS } from './world.js';
-import { loadAircraftModels, createAircraftVisual, setFlameNight } from './models.js';
+import { loadAircraft, isAircraftLoaded, createAircraftVisual, setFlameNight } from './models.js';
 import { Effects } from './effects.js';
 import { Aircraft, Weapons, gunLeadPoint } from './combat.js';
 import { AIPilot, steerToward } from './ai.js';
@@ -28,6 +28,7 @@ const QUALITY = {
 };
 const KILL_SCORE = { f16: 100, f18: 110, su57: 130, f35: 150, f22: 150 };
 const DIFF_MUL = { easy: 0.6, normal: 1, hard: 1.6 };
+const VOL = { off: 0, low: 0.45, normal: 0.8, high: 1.1 };
 
 const GradeShader = {
   uniforms: {
@@ -85,10 +86,16 @@ const HazeShader = {
 class Game {
   constructor() {
     this.AIRCRAFT = AIRCRAFT;
-    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: 'medium', time: 'sunset', killcam: 'on' },
+    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: 'medium', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on' },
       JSON.parse(localStorage.getItem('fsim-settings') || '{}'));
     this.q = QUALITY[this.settings.quality] || QUALITY.medium;
     this.state = 'loading';
+    this.audio = new AudioSys();
+    this.audio.vol = VOL[this.settings.vol] ?? 0.8;
+    this.audio.musicOn = this.settings.music !== 'off';
+    const unlock = () => { this.audio.init(); if (this.state === 'menu') this.audio.startMusic(); };
+    addEventListener('pointerdown', unlock, { once: true });
+    addEventListener('keydown', unlock, { once: true });
     this.aircraft = []; this.pilots = [];
     this.keys = {};
     this.warn = {};
@@ -117,25 +124,20 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.15, 350000);
     this.scene.add(this.camera);
 
-    this._progress(0.05, 'Uçak ve bina modelleri yükleniyor…');
-    let fa = 0, fb = 0;
-    const prog = (t) => this._progress(0.05 + (fa * 0.3 + fb * 0.7) * 0.55, t);
-    const [, bAssets] = await Promise.all([
-      loadAircraftModels((f, id) => { fa = f; prog(`${AIRCRAFT[id].name} yüklendi`); }),
-      loadBuildingAssets(this.q.texMax, (f) => { fb = f; prog('Bina modelleri yükleniyor…'); }).catch(e => { console.warn('Bina modelleri yüklenemedi', e); return null; }),
-    ]);
+    if (!AIRCRAFT[this.settings.ac]) this.settings.ac = 'f16';
+    this._progress(0.1, `${AIRCRAFT[this.settings.ac].name} yükleniyor, arazi hesaplanıyor…`);
+    const terrainP = (window.__fsimTerrain || Promise.resolve(null)).then(t => t && t.N === this.q.terrainSeg ? t : null);
+    const [terrain] = await Promise.all([terrainP, loadAircraft(this.settings.ac)]);
     this._progress(0.6, 'Arazi ve şehir oluşturuluyor…');
     await new Promise(res => setTimeout(res, 30));
-    this.world = new World(this.scene, r, this.q, this.settings.time, bAssets);
+    this.world = new World(this.scene, r, this.q, this.settings.time, { terrain });
     setFlameNight(this.world.night);
     this._progress(0.9, 'Efektler hazırlanıyor…');
     this.effects = new Effects(this.scene, this.world);
     this.effects.onExplosion = (pos, scale) => this._onExplosion(pos, scale);
     this.weapons = new Weapons(this);
     this.hud = new HUD($('hud'));
-    this.audio = new AudioSys();
     this.audio.setListener(this.camera);
-    this._parkedJets();
 
     const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: this.q.msaa });
     this.composer = new EffectComposer(r, rt);
@@ -160,11 +162,17 @@ class Game {
     this._bindInput();
     this._buildMenu();
     window.addEventListener('resize', () => this._resize());
+    this._progress(0.95, 'Gölgelendiriciler derleniyor…');
+    await (this.renderer.compileAsync ? this.renderer.compileAsync(this.scene, this.camera) : this.renderer.compile(this.scene, this.camera));
     this._progress(1, 'Hazır');
-    this.renderer.compile(this.scene, this.camera);
-    setTimeout(() => { $('loading').classList.add('hidden'); this.showMenu(); }, 200);
+    $('loading').classList.add('hidden');
+    this.showMenu();
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.loop());
+
+    this.allAircraft = Promise.all(AIRCRAFT_IDS.map(id => loadAircraft(id))).catch(e => console.warn('Uçak modeli yüklenemedi', e));
+    this.allAircraft.then(() => this._parkedJets());
+    loadBuildingAssets(this.q.texMax).then(a => this.world.attachBuildings(a)).catch(e => console.warn('Bina modelleri yüklenemedi', e));
   }
 
   _progress(f, txt) { $('loadbar').style.width = (f * 100) + '%'; $('loadtxt').textContent = txt; }
@@ -209,6 +217,7 @@ class Game {
   }
 
   _parkedJets() {
+    if (!AIRCRAFT_IDS.every(isAircraftLoaded)) return;
     const ap = this.world.apron;
     const list = [['f16', 226], ['f18', 256], ['su57', 290], ['f35', 324], ['f22', 354]];
     for (const [id, dx] of list) {
@@ -237,6 +246,11 @@ class Game {
       d.onclick = () => { s.ac = id; [...cards.children].forEach(c => c.classList.toggle('sel', c.dataset.v === id)); this._showroom(); this._spec(); };
       cards.appendChild(d);
     });
+    const tabs = $('menuTabs');
+    [...tabs.children].forEach(b => b.onclick = () => {
+      [...tabs.children].forEach(x => x.classList.toggle('sel', x === b));
+      document.querySelectorAll('#menu .tab').forEach(t => t.classList.toggle('hidden', t.dataset.t !== b.dataset.t));
+    });
     const seg = (id, key, cb) => {
       const el = $(id);
       [...el.children].forEach(b => {
@@ -250,6 +264,14 @@ class Game {
     const reload = (txt) => () => { localStorage.setItem('fsim-settings', JSON.stringify(s)); if (confirm(txt)) location.reload(); };
     seg('qSeg', 'quality', reload('Grafik kalitesi değişikliği için sayfa yeniden yüklenecek. Devam?'));
     seg('timeSeg', 'time', reload('Günün saati değişikliği için sayfa yeniden yüklenecek. Devam?'));
+    const save = () => localStorage.setItem('fsim-settings', JSON.stringify(s));
+    seg('volSeg', 'vol', () => { this.audio.setVolume(VOL[s.vol] ?? 0.8); save(); });
+    seg('musSeg', 'music', () => { this.audio.setMusic(s.music === 'on'); if (s.music === 'on' && this.state === 'menu') { this.audio.init(); this.audio.startMusic(); } save(); });
+    let hov = null;
+    for (const id of ['menu', 'pause', 'dead']) {
+      $(id).addEventListener('click', (e) => { if (e.target.closest('button, .card')) this.audio.uiClick(); });
+      $(id).addEventListener('mouseover', (e) => { const b = e.target.closest('button, .card'); if (b && b !== hov) this.audio.uiHover(); hov = b; });
+    }
     $('startBtn').onclick = () => { localStorage.setItem('fsim-settings', JSON.stringify(s)); this.audio.init(); this.start(); };
     $('resumeBtn').onclick = () => this.resume();
     $('restartBtn').onclick = () => { $('pause').classList.add('hidden'); this.start(); };
@@ -277,6 +299,7 @@ class Game {
 
   showMenu() {
     this.state = 'menu';
+    this.audio.startMusic();
     document.exitPointerLock && document.exitPointerLock();
     this._clearBattle();
     $('menu').classList.remove('hidden'); $('specPanel').classList.remove('hidden');
@@ -287,8 +310,13 @@ class Game {
   }
 
   _showroom() {
-    if (this.show) { this.scene.remove(this.show.obj); }
-    const v = createAircraftVisual(this.settings.ac);
+    if (this.show) { this.scene.remove(this.show.obj); this.show = null; }
+    const id = this.settings.ac;
+    if (!isAircraftLoaded(id)) {
+      loadAircraft(id).then(() => { if (this.state === 'menu' && this.settings.ac === id && !this.show) this._showroom(); });
+      return;
+    }
+    const v = createAircraftVisual(id);
     v.setGear(true);
     const bb = v.obj.userData.bbox;
     v.obj.position.set(RUNWAY.x + 200, RUNWAY.elev + 0.15 - bb.min.y, RUNWAY.z - 300);
@@ -306,8 +334,16 @@ class Game {
     this.effects && this.effects.clear();
   }
 
-  start() {
+  async start() {
     const s = this.settings;
+    this.audio.stopMusic();
+    const need = [s.ac, ...(s.enemyAc !== 'random' ? [s.enemyAc] : [])].filter(id => !isAircraftLoaded(id));
+    if (need.length) {
+      const b = $('startBtn'), txt = b.textContent;
+      b.textContent = 'Model yükleniyor…'; b.disabled = true;
+      await Promise.all(need.map(id => loadAircraft(id)));
+      b.textContent = txt; b.disabled = false;
+    }
     $('menu').classList.add('hidden'); $('specPanel').classList.add('hidden'); $('dead').classList.add('hidden');
     if (this.show) { this.scene.remove(this.show.obj); this.show = null; }
     this._clearBattle();
@@ -364,7 +400,7 @@ class Game {
     const base = p.fm.pos.clone().add(p.fm.forward(new THREE.Vector3()).setY(0).normalize().multiplyScalar(9000));
     if (Math.hypot(base.x, base.z) > WORLD * 0.4) base.set(0, 0, 0);
     for (let i = 0; i < count; i++) {
-      const id = s.enemyAc === 'random' ? AIRCRAFT_IDS[Math.floor(Math.random() * AIRCRAFT_IDS.length)] : s.enemyAc;
+      const pool = AIRCRAFT_IDS.filter(isAircraftLoaded), id = s.enemyAc === 'random' ? pool[Math.floor(Math.random() * pool.length)] : s.enemyAc;
       const e = new Aircraft(this, id, 1);
       const pos = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2500, 0, (Math.random() - 0.5) * 2500));
       pos.y = Math.max(this.world.ground(pos.x, pos.z).h + 1500, 2500 + Math.random() * 2500);
@@ -474,7 +510,7 @@ class Game {
       if (this.state !== 'play' || !this.player) return;
       const p = this.player;
       switch (e.code) {
-        case 'KeyG': if (!p.fm.onGround) { p.setGear(!p.fm.gear, false); this.hud.msg(p.fm.gear ? 'İniş takımı AÇIK' : 'İniş takımı KAPALI'); } break;
+        case 'KeyG': if (!p.fm.onGround) { p.setGear(!p.fm.gear, false); this.audio.gear(); this.hud.msg(p.fm.gear ? 'İniş takımı AÇIK' : 'İniş takımı KAPALI'); } break;
         case 'KeyR': p.weapon = (p.weapon + 1) % (p.missiles.length + 1); p.lockT = 0; break;
         case 'Digit1': p.weapon = 0; break;
         case 'Digit2': p.weapon = 1; p.lockT = 0; break;
@@ -834,10 +870,12 @@ class Game {
       this.world.update(rdt, this.camera, this.show ? this.show.obj.position : null);
       this.effects.update(rdt);
       this.hud.draw(this, rdt);
+      this.audio.update(rdt, null);
     } else if (this.state === 'play') {
       this._step(rdt);
     } else if (this.state === 'pause') {
       this.hud.draw(this, 0);
+      this.audio.update(rdt, null, { paused: true });
     }
     if (this.state !== 'loading') { this._updateGrade(this.state === 'pause' ? 0 : rdt); this._renderHaze(); this.composer.render(); }
   }
@@ -895,7 +933,7 @@ class Game {
     }
     this._updateCamera(rdt);
     this.world.update(dt, this.camera, p.fm.pos);
-    this.audio.update(dt, p, this.warn);
+    this.audio.update(rdt, p, this.warn, this.aircraft);
     this.hud.draw(this, rdt);
   }
 }

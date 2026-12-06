@@ -12,6 +12,20 @@ const PACK_SCALE = 0.1, CORE_SCALE = 0.025, NYC_SCALE = 1;
 
 export const bldUniforms = { uNightEmit: { value: 0 } };
 
+// Modeller yüklenmeden şehir yerleşimi kurulabilsin diye ölçülmüş sabitler (metre; roof = ana çatı yüksekliği)
+export const BLD_LAYOUT = {
+  hull: [[-938, -158.4], [-537.5, -563.8], [-88.1, -1018.6], [830.6, -110.9], [938, 1018], [937.4, 1018.6], [77.2, 844.5], [-493.4, 280.8]],
+  protos: [
+    { name: 'pack0', kind: 'pack', w: 15.29, d: 13.44, roof: 16.95 },
+    { name: 'pack1', kind: 'pack', w: 16.21, d: 12.17, roof: 20.02 },
+    { name: 'pack2', kind: 'pack', w: 19.89, d: 14.55, roof: 9.42 },
+    { name: 'pack3', kind: 'pack', w: 15.65, d: 15.66, roof: 18.97 },
+    { name: 'pack4', kind: 'pack', w: 12.76, d: 12.14, roof: 15.48 },
+    { name: 'pack5', kind: 'pack', w: 19.3, d: 13.25, roof: 13.04 },
+    { name: 'nyc', kind: 'nyc', w: 48.43, d: 27.48, roof: 18 },
+  ],
+};
+
 export async function loadBuildingAssets(texMax, onProgress) {
   const loader = new GLTFLoader();
   const keys = Object.keys(FILES);
@@ -149,15 +163,7 @@ function makeProto(parts, scale) {
   let tris = 0;
   for (const p of out) { p.geo.computeBoundingSphere(); tris += (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count) / 3; }
   const s = box.getSize(new THREE.Vector3()).multiplyScalar(scale);
-  const rc = new THREE.Raycaster(), tm = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const tmp = out.map(p => new THREE.Mesh(p.geo, tm));
-  let roof = Infinity;
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-    rc.set(new THREE.Vector3(i * s.x * 0.3, s.y + 5, j * s.z * 0.3), new THREE.Vector3(0, -1, 0));
-    const hit = rc.intersectObjects(tmp, false)[0];
-    if (hit) roof = Math.min(roof, hit.point.y);
-  }
-  return { parts: out, w: s.x, d: s.z, h: s.y, roof: isFinite(roof) ? roof : s.y * 0.85, tris };
+  return { parts: out, w: s.x, d: s.z, h: s.y, tris };
 }
 
 function prepCore(root) {

@@ -2,15 +2,11 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeNoise, mulberry32 } from './noise.js';
-import { bldUniforms, convexHullXZ, hullDist } from './buildings.js';
+import { bldUniforms, hullDist, BLD_LAYOUT } from './buildings.js';
 
-export const WORLD = 44000;
-export const CITY = { x: 0, z: 0, r: 3300 };
-export const RUNWAY = { x: -6400, z: 3600, len: 3200, w: 60, heading: Math.PI / 2, elev: 24 };
-const CITY_ELEV = 30;
+import { WORLD, CITY, RUNWAY, CITY_ELEV, NOISE_SEED, cityRad, smooth, rawHeight, buildHeightGrid, heightNormals } from './terrain.js';
+export { WORLD, CITY, RUNWAY, cityRad };
 const HWY = { ax: RUNWAY.x + RUNWAY.len / 2 + 200, az: RUNWAY.z - 400, bx: -CITY.r * 0.7, bz: CITY.r * 0.7 };
-export function cityRad(a) { return CITY.r * (1 + 0.13 * Math.sin(3 * a + 1.0) + 0.08 * Math.sin(5 * a + 2.0) + 0.05 * Math.sin(9 * a + 0.5)); }
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export const TIME_PRESETS = {
   day: {
@@ -44,19 +40,20 @@ const _rv = new THREE.Vector3();
 const v3 = (v) => `vec3(${v.x.toFixed(5)}, ${v.y.toFixed(5)}, ${v.z.toFixed(5)})`;
 
 export class World {
-  constructor(scene, renderer, quality, timeKey = 'sunset', assets = null) {
-    this.scene = scene; this.renderer = renderer; this.q = quality; this.assets = assets;
+  constructor(scene, renderer, quality, timeKey = 'sunset', opts = {}) {
+    this.scene = scene; this.renderer = renderer; this.q = quality;
+    this.layout = opts.realBuildings === false ? null : BLD_LAYOUT;
     this.tp = TIME_PRESETS[timeKey] || TIME_PRESETS.sunset;
     this.night = this.tp.night;
     bldUniforms.uNightEmit.value = this.night * this.night * 0.07;
-    this.noise = makeNoise(20261206);
+    this.noise = makeNoise(NOISE_SEED);
     this.N = quality.terrainSeg;
     this.time = 0;
     this.uTime = { value: 0 };
     this.sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - this.tp.elev), THREE.MathUtils.degToRad(this.tp.az));
     this.lightDir = this.sunDir.clone();
     if (this.lightDir.y < 0.06) { this.lightDir.y = 0.06; this.lightDir.normalize(); }
-    this._buildHeights();
+    this._buildHeights(opts.terrain && opts.terrain.N === this.N ? opts.terrain : null);
     this._sky();
     this._installFog();
     this._terrain();
@@ -70,35 +67,11 @@ export class World {
     if (this.night > 0.7) this._stars();
   }
 
-  rawHeight(x, z) {
-    const n = this.noise;
-    const d = Math.hypot(x, z) / (WORLD / 2);
-    const coast = 0.8 + 0.12 * n.fbm(x / 8000 + 11, z / 8000 - 4, 3);
-    const land = 1 - smooth(coast - 0.14, coast, d);
-    const hills = n.fbm(x / 2800, z / 2800, 5) * 110 + 70 + n.fbm(x / 700, z / 700, 3) * 18;
-    const mMask = smooth(0.17, 0.42, d) * (0.55 + 0.45 * smooth(-0.3, 0.4, n.fbm(x / 14000 + 3, z / 14000 + 9, 2)));
-    const wx = x + n.fbm(x / 6000 + 1, z / 6000, 3) * 2500, wz = z + n.fbm(x / 6000, z / 6000 + 7, 3) * 2500;
-    const r = n.ridged(wx / 10000 + 5.3, wz / 10000 - 3.1, 6);
-    const massif = Math.pow(n.fbm(wx / 16000 + 2, wz / 16000 - 1, 3) * 0.5 + 0.5, 1.5);
-    const mountains = (Math.pow(r, 1.9) * 0.65 + massif * 0.45) * 2600 * mMask;
-    const rx = Math.max(Math.abs(x - RUNWAY.x) - RUNWAY.len / 2, 0), rz = Math.max(Math.abs(z - RUNWAY.z) - 300, 0);
-    const valley = smooth(800, 5000, Math.hypot(rx, rz));
-    let h = (hills + mountains * valley) * land - (1 - land) * 140;
-    const dc = Math.hypot(x - CITY.x, z - CITY.z) / cityRad(Math.atan2(z - CITY.z, x - CITY.x));
-    h += (CITY_ELEV - h) * (1 - smooth(1, 1.3, dc));
-    const ax = Math.abs(x - RUNWAY.x) - RUNWAY.len / 2 - 300, az = Math.abs(z - RUNWAY.z) - 450;
-    const da = Math.hypot(Math.max(ax, 0), Math.max(az, 0));
-    h += (RUNWAY.elev - h) * (1 - smooth(0, 700, da));
-    return h;
-  }
+  rawHeight(x, z) { return rawHeight(this.noise, x, z); }
 
-  _buildHeights() {
-    const N = this.N, size = WORLD;
-    this.hgrid = new Float32Array((N + 1) * (N + 1));
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
-      const x = -size / 2 + i / N * size, z = -size / 2 + j / N * size;
-      this.hgrid[j * (N + 1) + i] = this.rawHeight(x, z);
-    }
+  _buildHeights(pre) {
+    this.hgrid = pre ? pre.grid : buildHeightGrid(this.N, this.noise);
+    this.hnormals = heightNormals(this.hgrid, this.N);
   }
 
   getHeight(x, z) {
@@ -248,7 +221,7 @@ ${glsl}
       const i = k % (N + 1), j = Math.floor(k / (N + 1));
       pos.setY(k, this.hgrid[j * (N + 1) + i]);
     }
-    geo.computeVertexNormals();
+    geo.setAttribute('normal', new THREE.BufferAttribute(this.hnormals, 3));
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0 });
     const uni = {
       uCity: { value: new THREE.Vector3(CITY.x, CITY.z, CITY.r) },
@@ -413,21 +386,8 @@ vec3 terrainColor(){
     const pick = (a) => a[Math.floor(rnd() * a.length)];
     const add = (x, z, w, d, y, h, style, seed, lit, col) => list.push({ x, z, w, d, y, h, style, seed, lit, col });
 
-    const A = this.assets;
-    this.coreHull = null;
-    if (A) {
-      const g = A.core.group;
-      g.position.set(CITY.x, CITY_ELEV + 0.35, CITY.z);
-      g.updateMatrixWorld(true);
-      const pts = [], v = new THREE.Vector3();
-      g.traverse(o => {
-        if (!o.isMesh) return;
-        const p = o.geometry.attributes.position;
-        for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pts.push([v.x, v.z]); }
-      });
-      this.coreHull = convexHullXZ(pts);
-      this.scene.add(g);
-    }
+    const A = this.layout;
+    this.coreHull = A ? A.hull.map(([x, z]) => [x + CITY.x, z + CITY.z]) : null;
     const inCore = this._inCore = (x, z, pad = 0) => !!this.coreHull && hullDist(this.coreHull, x, z) > -pad;
     const fpCore = (x, z, w, d) => inCore(x, z, 14) || inCore(x - w / 2, z - d / 2, 14) || inCore(x + w / 2, z - d / 2, 14) || inCore(x - w / 2, z + d / 2, 14) || inCore(x + w / 2, z + d / 2, 14);
     const real = [], yardTrees = [];
@@ -587,10 +547,7 @@ ${GLSL_NOISE}`)
     this.bgrid = { x0, z0, cell, n, data };
     this.buildings = im;
     this.scene.add(im);
-    if (A) {
-      this._rasterCore(A.core.group);
-      this._buildReal(real);
-    }
+    this._realInst = real;
 
     const boxes = [];
     for (const [x, z, w, d, H] of roofs) {
@@ -637,7 +594,7 @@ ${GLSL_NOISE}`)
   }
 
   _placeReal(real, add, trees, cx, cz, lw, sides, wantNyc, rnd, pal) {
-    const protos = this.assets.protos;
+    const protos = this.layout.protos;
     const packs = protos.filter(p => p.kind === 'pack'), nyc = protos.find(p => p.kind === 'nyc');
     const dirs = [];
     let placed = 0;
@@ -705,12 +662,22 @@ ${GLSL_NOISE}`)
     });
   }
 
-  _buildReal(real) {
+  attachBuildings(assets) {
+    if (!assets || !this.layout || this.real) return;
+    const g = assets.core.group;
+    g.position.set(CITY.x, CITY_ELEV + 0.35, CITY.z);
+    g.updateMatrixWorld(true);
+    this.scene.add(g);
+    this._rasterCore(g);
+    this._buildReal(this._realInst, assets.protos);
+  }
+
+  _buildReal(real, protos) {
     this.real = [];
     const cap = this.q.bldCap || { pack: 70, nyc: 5 };
     const q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
-    for (const p of this.assets.protos) {
-      const inst = real.filter(r => r.p === p);
+    for (const p of protos) {
+      const inst = real.filter(r => r.p.name === p.name);
       if (!inst.length) continue;
       inst.forEach(r => { r.m = new THREE.Matrix4().compose(pv.set(r.x, CITY_ELEV - 0.05, r.z), q.setFromAxisAngle(Y, r.rot), one); });
       const n = Math.min(inst.length, cap[p.kind]);
@@ -770,7 +737,7 @@ ${GLSL_NOISE}`)
     }
     const walls = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0).toNonIndexed();
     const roofShape = new THREE.Shape([new THREE.Vector2(-0.58, 0), new THREE.Vector2(0.58, 0), new THREE.Vector2(0, 0.55)]);
-    const roof = new THREE.ExtrudeGeometry(roofShape, { depth: 1.1, bevelEnabled: false }).translate(0, 1, -0.55).toNonIndexed();
+    const roof = new THREE.ExtrudeGeometry(roofShape, { depth: 1.1, bevelEnabled: false }).translate(0, 1, -0.55);
     roof.deleteAttribute('uv'); walls.deleteAttribute('uv');
     const mark = (g, val) => g.setAttribute('aRoof', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(val), 1));
     mark(walls, 0); mark(roof, 1);
@@ -1012,8 +979,8 @@ ${GLSL_NOISE}`)
     const trunk2 = new THREE.CylinderGeometry(0.3, 0.4, 3, 5).translate(0, 1.5, 0).toNonIndexed();
     const tN2 = trunk2.attributes.position.count;
     const leaf = mergeGeometries([trunk2,
-      new THREE.IcosahedronGeometry(2.6, 1).scale(1, 0.85, 1).translate(0, 4.8, 0).toNonIndexed(),
-      new THREE.IcosahedronGeometry(1.8, 0).translate(1.2, 5.6, 0.6).toNonIndexed()]);
+      new THREE.IcosahedronGeometry(2.6, 1).scale(1, 0.85, 1).translate(0, 4.8, 0),
+      new THREE.IcosahedronGeometry(1.8, 0).translate(1.2, 5.6, 0.6)]);
     leaf.deleteAttribute('uv');
     colorize(leaf, tN2, new THREE.Color(0x4f3a28), new THREE.Color(0x3d5a23));
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });

@@ -15,19 +15,17 @@ const F22_SURFACES = {
   Rudder_1_41: ['y', 'c'], Rudder_2_42: ['y', 'c'],
 };
 
-export async function loadAircraftModels(onProgress) {
-  const ids = Object.keys(AIRCRAFT);
-  let done = 0;
-  await Promise.all(ids.map(id => new Promise((res, rej) => {
-    loader.load(AIRCRAFT[id].file, (g) => {
-      clips[id] = g.animations && g.animations[0];
-      cache[id] = prepare(id, g.scene, clips[id]);
-      done++; onProgress && onProgress(done / ids.length, id);
-      res();
-    }, undefined, rej);
-  })));
-  return cache;
+const pending = {};
+export function loadAircraft(id) {
+  if (!pending[id]) pending[id] = loader.loadAsync(AIRCRAFT[id].file).then(g => {
+    clips[id] = g.animations && g.animations[0];
+    cache[id] = prepare(id, g.scene, clips[id]);
+    return cache[id];
+  });
+  return pending[id];
 }
+
+export function isAircraftLoaded(id) { return !!cache[id]; }
 
 function prepare(id, root, clip) {
   const spec = AIRCRAFT[id], src = spec.src;
