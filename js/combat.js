@@ -97,7 +97,7 @@ export class Aircraft {
     const fm = this.fm;
     const vapor = Math.max(0, (fm.nz - 5) / 3) + Math.max(0, (Math.abs(fm.alpha) * 57.3 - 14) / 15);
     if (vapor > 0 && fm.speed > 80 && fm.pos.y < 9000) {
-      for (const wt of this.spec.wingtips) {
+      for (const wt of this.visual.tips) {
         const p = this.localToWorld(wt, _a);
         fx.smoke.emit(p.x, p.y, p.z, fm.vel.x * 0.85, fm.vel.y * 0.85, fm.vel.z * 0.85, 0.5 + vapor * 0.4, 0.25, 0.9, [1, 1, 1, Math.min(0.55, vapor * 0.4)], [1, 1, 1, 0], 6, 0);
       }

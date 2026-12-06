@@ -36,6 +36,8 @@ function prepare(id, root, clip) {
   }
   if (src && src.gear === 'proc') buildGear(root, src.gearLegs);
   root.updateMatrixWorld(true);
+  if (src && src.gear === 'fold') foldGear(root, src.gearLegs);
+  if (src && src.swing) splitSwing(root, src.swing);
   if (id === 'f22') {
     const nodes = [];
     root.traverse(o => { if (F22_SURFACES[o.name]) nodes.push(o); });
@@ -77,7 +79,7 @@ function prepare(id, root, clip) {
   const wrap = new THREE.Group();
   const inner = new THREE.Group();
   inner.add(root);
-  inner.rotation.y = src && src.nose === 'z' ? Math.PI : Math.PI / 2;
+  inner.rotation.y = src && src.nose === 'z' ? Math.PI : src && src.nose === '-x' ? -Math.PI / 2 : Math.PI / 2;
   wrap.add(inner);
   wrap.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(wrap);
@@ -107,6 +109,69 @@ function prepare(id, root, clip) {
   }
   wrap.userData.radius = bb3.getSize(new THREE.Vector3()).length() * 0.32;
   return wrap;
+}
+
+function foldGear(root, legs) {
+  const byName = {};
+  root.traverse(o => { if (o.isMesh) byName[o.name] = o; });
+  for (const L of legs) {
+    const g = new THREE.Object3D();
+    g.name = 'gearLeg_' + L.name;
+    g.userData.retract = L.retract; g.userData.axis = L.axis || 'x';
+    g.position.set(...L.top);
+    root.add(g); g.updateMatrixWorld(true);
+    for (const n of L.meshes) if (byName[n]) g.attach(byName[n]);
+  }
+}
+
+// Kanat bölgesindeki üçgenleri sol/sağ menteşe pivotlarına taşır (değişken kanat açısı)
+function splitSwing(root, sw) {
+  const sides = [1, -1].map(sd => {
+    const p = new THREE.Object3D();
+    p.name = sd > 0 ? 'swing_R' : 'swing_L';
+    p.userData.side = sd;
+    p.position.set(sw.pivot[0], sw.pivot[1], sw.pivot[2] * sd);
+    root.add(p); p.updateMatrixWorld(true);
+    return p;
+  });
+  const meshes = [];
+  root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) meshes.push(o); });
+  const v = new THREE.Vector3();
+  const inWing = (x, y, z) => Math.abs(z) > sw.zMin && x > sw.x[0] && x < sw.x[1] && y > sw.y[0] && y < sw.y[1];
+  for (const m of meshes) {
+    const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry;
+    const pos = geo.attributes.position, tris = pos.count / 3;
+    const which = new Int8Array(tris);
+    let any = false;
+    for (let t = 0; t < tris; t++) {
+      let cx = 0, cy = 0, cz = 0;
+      for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pos, t * 3 + k).applyMatrix4(m.matrixWorld); cx += v.x; cy += v.y; cz += v.z; }
+      if (inWing(cx / 3, cy / 3, cz / 3)) { which[t] = cz > 0 ? 1 : 2; any = true; }
+    }
+    if (!any) continue;
+    const sub = (b) => {
+      let n = 0; for (let t = 0; t < tris; t++) if (which[t] === b) n++;
+      if (!n) return null;
+      const g = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(geo.attributes)) {
+        const isz = attr.itemSize, srcA = attr.array, dst = new srcA.constructor(n * 3 * isz);
+        let k = 0;
+        for (let t = 0; t < tris; t++) if (which[t] === b) { dst.set(srcA.subarray(t * 3 * isz, (t + 1) * 3 * isz), k); k += 3 * isz; }
+        g.setAttribute(name, new THREE.BufferAttribute(dst, isz, attr.normalized));
+      }
+      return g;
+    };
+    for (const b of [1, 2]) {
+      const g = sub(b);
+      if (!g) continue;
+      const wm = new THREE.Mesh(g, m.material);
+      wm.name = m.name + '_swing' + b;
+      m.matrixWorld.decompose(wm.position, wm.quaternion, wm.scale);
+      sides[b - 1].attach(wm);
+    }
+    const rest = sub(0);
+    if (rest) m.geometry = rest; else m.visible = false;
+  }
 }
 
 function buildGear(root, legs) {
@@ -245,7 +310,8 @@ export function createAircraftVisual(id) {
 
   const surfaces = {};
   obj.traverse(o => { if (o.name.startsWith('pivot_')) surfaces[o.name.slice(6)] = o; });
-  const gearOn = [], gearOff = [], legs = [];
+  const gearOn = [], gearOff = [], legs = [], swing = [];
+  obj.traverse(o => { if (o.name === 'swing_R' || o.name === 'swing_L') swing.push(o); });
   obj.traverse(o => {
     if (/landingOn/i.test(o.name)) gearOn.push(o);
     if (/landingOff/i.test(o.name)) gearOff.push(o);
@@ -258,7 +324,7 @@ export function createAircraftVisual(id) {
   }
   const applyGear = (g) => {
     if (mixer) mixer.setTime(g * spec.src.gearAnim);
-    for (const l of legs) { l.rotation.x = (1 - g) * l.userData.retract; l.visible = g > 0.04; }
+    for (const l of legs) { l.rotation[l.userData.axis || 'x'] = (1 - g) * l.userData.retract; l.visible = g > 0.04; }
   };
 
   obj.traverse(o => { if (o.isMesh) o.layers.enable(1); });
@@ -307,10 +373,28 @@ export function createAircraftVisual(id) {
   };
   mkNav(spec.wingtips[0], new THREE.Color(4, 0.2, 0.2));
   mkNav(spec.wingtips[1], new THREE.Color(0.2, 4, 0.4));
+  const sw = spec.src && spec.src.swing;
+  let tips = null;
+  if (swing.length) {
+    obj.updateMatrixWorld(true);
+    for (const n of navs) swing.find(p => p.userData.side === (n.position.x * sw.navSign > 0 ? 1 : -1)).attach(n);
+    tips = [new THREE.Vector3(), new THREE.Vector3()];
+  }
+  const applySweep = (k) => {
+    const ang = (sw.min + (sw.max - sw.min) * k - sw.model) * Math.PI / 180;
+    for (const p of swing) p.rotation.y = ang * p.userData.side * sw.dir;
+    if (tips) {
+      obj.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+      navs.forEach((n, i) => n.getWorldPosition(tips[i]).applyMatrix4(inv));
+    }
+  };
 
   return {
     obj, flames, hazes, uniforms, surfaces, navs,
-    gearT: 1, gearTarget: 1,
+    gearT: 1, gearTarget: 1, sweep: -1,
+    get tips() { return tips ? tips.map(t => t.toArray()) : spec.wingtips; },
+    setSweep(k) { if (swing.length && k !== this.sweep) { this.sweep = k; applySweep(k); } },
     setGear(down, instant = true) {
       gearOn.forEach(o => o.visible = down); gearOff.forEach(o => o.visible = !down);
       this.gearTarget = down ? 1 : 0;
@@ -323,6 +407,7 @@ export function createAircraftVisual(id) {
         this.gearT = Math.abs(d) <= st ? this.gearTarget : this.gearT + Math.sign(d) * st;
         applyGear(this.gearT);
       }
+      if (swing.length && fm.sweep !== undefined) this.setSweep(fm.sweep);
       const e = fm.engine;
       const ab = Math.max(0, Math.min(1, (e - 1) / 0.2));
       this.ignited = ab > 0.05 && (this._ab ?? 0) <= 0.05;

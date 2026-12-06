@@ -171,9 +171,91 @@ export const AIRCRAFT = {
     gearHeight: 1.6,
     stats: { speed: 'Mach 1.6 (1.930 km/sa)', thrust: '191 kN (1×F135)', tw: '0.98', g: '+9 / -3', roll: '~210°/sn', tvc: 'Yok', stealth: 'Çok yüksek (RKA ~0.005 m²)' },
   },
+
+  typhoon: {
+    id: 'typhoon',
+    name: 'Eurofighter Typhoon',
+    nick: 'Typhoon',
+    origin: 'Avrupa — Airbus / BAE Systems / Leonardo',
+    file: 'models/eurofighter_typhoon.glb',
+    length: 15.96,
+    desc: 'Kanard-delta kanatlı, kararsız tasarımlı çift motorlu savaşçı. İtki/ağırlık oranı çok yüksek: dikine tırmanış ve ' +
+      'ivmelenmede rakipsiz, art yakıcısız ~Mach 1.2 süpersonik seyir (supercruise). PIRATE IRST ile uzun ısı kilidi, ' +
+      'Meteor ramjet füzesi motoru sonuna kadar yandığı için çok uzak mesafede bile enerjisini korur. 27mm Mauser topu ağır vurur.',
+    mass: 16000, wingArea: 51.2,
+    thrustDry: 120000, thrustAB: 180000,
+    cd0: 0.019, wave: 1.85, superDrag: 1.2, k: 0.17,
+    clMax: 1.9, alphaStall: 32, alphaLimit: 28,
+    maxG: 9, minG: -3,
+    machMax: 2.0,
+    rollRate: 250, rollTau: 0.13, pitchAuth: 40, yawRate: 13, qRef: 8500,
+    tv: 'none', tvPitch: 0, tvYaw: 0, tvRoll: 0, tvAlphaMax: 28,
+    hp: 105, rcs: 0.6, radarRange: 24000, irRange: 7000,
+    gun: { name: 'Mauser BK-27 27mm', rps: 28, ammo: 150, vel: 1025, dmg: 15, spread: 0.003, caliber: 27 },
+    missiles: [
+      { type: 'ir', name: 'IRIS-T', count: 2, speed: 900, g: 50, burn: 5, life: 20, range: 6500 },
+      { type: 'radar', name: 'Meteor', count: 4, speed: 1250, g: 30, burn: 22, life: 55, range: 28000 },
+    ],
+    flares: 32,
+    src: {
+      nose: 'x', glass: ['Object_6'],
+      nozzles: [[-43.6, 1.3, 4.07], [-43.6, 1.3, -4.07]], nozzleR: 3.6,
+      wingtips: [[-15, -2.8, 54.2], [-15, -2.8, -54.2]],
+      eye: [65, 11.8, 0],
+    },
+    nozzles: [], nozzleR: 0.36, wingtips: [], cockpit: [0, 1, -5],
+    gearHeight: 1.7,
+    stats: { speed: 'Mach 2.0 / supercruise ~M1.2', thrust: '2×90 kN (EJ200)', tw: '1.15', g: '+9 / -3', roll: '~250°/sn', tvc: 'Yok (kanard-delta)', stealth: 'Orta (RKA ~0.5 m²)' },
+  },
+
+  f14: {
+    id: 'f14',
+    name: 'F-14B Tomcat',
+    nick: 'Tomcat',
+    origin: 'ABD — Grumman',
+    file: 'models/f-14_tomcat.glb',
+    length: 19.1,
+    desc: 'Değişken kanat açılı (swing-wing) iki kişilik filo önleme uçağı. Kanatlar hıza göre otomatik açılır: düşük hızda 20° ' +
+      'ile yüksek kaldırma ve iyi dönüş, yüksek hızda 68° geri katlanarak düşük sürükleme ve Mach 2.3 azami hız. ' +
+      'AWG-9 radarı ve AIM-54 Phoenix ile en uzun menzil; ancak Phoenix ağır ve az manevralıdır. Büyük gövde: ' +
+      'radar izi yüksek, tonoz hızı düşük ama +7.5 G\'de sağlam.',
+    mass: 25500, wingArea: 52.5,
+    thrustDry: 145300, thrustAB: 239800,
+    cd0: 0.022, wave: 2.4, superDrag: 1.6, k: 0.062,
+    clMax: 2.1, alphaStall: 33, alphaLimit: 30,
+    maxG: 7.5, minG: -3,
+    machMax: 2.34,
+    rollRate: 170, rollTau: 0.2, pitchAuth: 34, yawRate: 12, qRef: 8500,
+    tv: 'none', tvPitch: 0, tvYaw: 0, tvRoll: 0, tvAlphaMax: 30,
+    swing: { m0: 0.55, m1: 0.95, rate: 0.25 },
+    hp: 125, rcs: 1.35, radarRange: 30000, irRange: 6000,
+    gun: { name: 'M61A1 Vulcan 20mm', rps: 100, ammo: 675, vel: 1050, dmg: 7, spread: 0.0035, caliber: 20 },
+    missiles: [
+      { type: 'ir', name: 'AIM-9M', count: 2, speed: 850, g: 35, burn: 5, life: 20, range: 5500 },
+      { type: 'radar', name: 'AIM-7M', count: 2, speed: 1100, g: 25, burn: 6, life: 35, range: 16000 },
+      { type: 'radar', name: 'AIM-54C Phoenix', count: 4, speed: 1450, g: 17, burn: 20, life: 75, range: 34000 },
+    ],
+    flares: 60,
+    src: {
+      nose: '-x', glass: ['Object_3', 'Object_57'],
+      nozzles: [[7.0, 1.98, 1.45], [7.0, 1.98, -1.45]], nozzleR: 0.56,
+      wingtips: [[1.3, 2.6, 9.85], [1.3, 2.6, -9.85]],
+      eye: [-7.2, 3.42, 0],
+      gear: 'fold',
+      gearLegs: [
+        { name: 'nose', meshes: ['Object_58'], top: [-7.2, 2.1, 0], axis: 'z', retract: -1.5 },
+        { name: 'main', meshes: ['Object_59', 'Object_60', 'Object_61', 'Object_62'], top: [0.3, 2.15, 0], axis: 'z', retract: -1.45 },
+        { name: 'doors', meshes: ['Object_55', 'Object_63'], top: [0, 0, 0], axis: 'z', retract: 0 },
+      ],
+      swing: { pivot: [0.3, 2.3, 3.0], zMin: 3.05, x: [-1.1, 3.2], y: [1.4, 3.3], min: 20, max: 68, model: 20, dir: 1, navSign: -1 },
+    },
+    nozzles: [], nozzleR: 0.56, wingtips: [], cockpit: [0, 1, -5],
+    gearHeight: 1.6,
+    stats: { speed: 'Mach 2.34 (2.485 km/sa)', thrust: '2×120 kN (F110-GE-400)', tw: '0.96', g: '+7.5 / -3', roll: '~170°/sn', tvc: 'Yok (değişken kanat 20°–68°)', stealth: 'Çok düşük (RKA ~15 m²)' },
+  },
 };
 
-export const AIRCRAFT_IDS = ['f16', 'f18', 'f35', 'f22', 'su57'];
+export const AIRCRAFT_IDS = ['f16', 'f18', 'f35', 'typhoon', 'f14', 'f22', 'su57'];
 
 export const DIFFICULTY = {
   easy:   { label: 'Kolay', gUse: 0.6, aimTol: 5, react: 0.9, missileChance: 0.25, flareSkill: 0.3, lead: 0.5 },

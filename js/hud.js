@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import * as THREE from 'three';
 
 const D2R = Math.PI / 180;
@@ -105,14 +106,15 @@ export class HUD {
       const left = game.aircraft.filter(a => a.alive && a.team !== game.player.team).length;
       c.fillStyle = 'rgba(0,20,10,0.35)'; c.fillRect(x - 10, y - 20, 190, 92);
       c.fillStyle = GREEN;
-      c.fillText(`SKOR    ${s.score}`, x, y);
-      c.fillText(`DALGA   ${game.wave}`, x, y + 20);
-      c.fillText(`DÜŞMAN  ${left}`, x, y + 40);
-      c.fillStyle = AMBER; c.fillText(`REKOR   ${game.best || 0}`, x, y + 60);
+      const lb = (k) => t(k).padEnd(8);
+      c.fillText(`${lb('SKOR')}${s.score}`, x, y);
+      c.fillText(`${lb('DALGA')}${game.wave}`, x, y + 20);
+      c.fillText(`${lb('DÜŞMAN')}${left}`, x, y + 40);
+      c.fillStyle = AMBER; c.fillText(`${lb('REKOR')}${game.best || 0}`, x, y + 60);
     }
     if (game.rearm > 0) {
       c.fillStyle = AMBER; c.textAlign = 'center'; c.font = '600 16px Consolas, monospace';
-      c.fillText(game.rearm >= 1 ? 'İKMAL TAMAMLANDI' : `İKMAL / ONARIM %${Math.round(game.rearm * 100)}`, W / 2, H / 2 - 120);
+      c.fillText(game.rearm >= 1 ? t('İKMAL TAMAMLANDI') : `${t('İKMAL / ONARIM')} %${Math.round(game.rearm * 100)}`, W / 2, H / 2 - 120);
     }
   }
 
@@ -340,7 +342,7 @@ export class HUD {
     c.fillStyle = f > 0.6 ? GREEN : f > 0.3 ? AMBER : RED;
     c.fillRect(x + 1, y + 1, (w - 2) * f, 8);
     c.fillStyle = GREEN; c.textAlign = 'center'; c.font = '11px Consolas, monospace';
-    c.fillText('HASAR DURUMU', W / 2, y - 4);
+    c.fillText(t('HASAR DURUMU'), W / 2, y - 4);
   }
 
   _warnings(c, game, W, H) {

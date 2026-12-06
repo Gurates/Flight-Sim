@@ -8,6 +8,8 @@ const PROF = {
   f35: { n: 1, whine: 0.82, fan: 0.9, roar: 1.25, rumble: 1.35 },
   f22: { n: 2, whine: 0.92, fan: 0.95, roar: 1.15, rumble: 1.2 },
   su57: { n: 2, whine: 1.22, fan: 1.1, roar: 1.05, rumble: 1.1 },
+  typhoon: { n: 2, whine: 1.15, fan: 1.1, roar: 1.0, rumble: 1.0 },
+  f14: { n: 2, whine: 0.95, fan: 0.95, roar: 1.15, rumble: 1.25 },
 };
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);

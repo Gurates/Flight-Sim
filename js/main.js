@@ -13,6 +13,9 @@ import { Aircraft, Weapons, gunLeadPoint } from './combat.js';
 import { AIPilot, steerToward } from './ai.js';
 import { HUD } from './hud.js';
 import { AudioSys } from './audio.js';
+import { t, acText, acStat, applyDom, setLang, lang } from './i18n.js';
+
+const I18N_ROOTS = ['loading', 'menu', 'pause', 'dead'];
 
 const $ = (id) => document.getElementById(id);
 const D2R = Math.PI / 180;
@@ -26,7 +29,7 @@ const QUALITY = {
   medium: { pr: 1, terrainSeg: 640, shadows: true, shadowSize: 2048, trees: 22000, clouds: 90, bloom: true, msaa: 4, texMax: 512, bldCap: { pack: 100, nyc: 5 } },
   high: { pr: 1.5, terrainSeg: 896, shadows: true, shadowSize: 4096, trees: 40000, clouds: 140, bloom: true, msaa: 4, texMax: 1024, bldCap: { pack: 180, nyc: 8 } },
 };
-const KILL_SCORE = { f16: 100, f18: 110, su57: 130, f35: 150, f22: 150 };
+const KILL_SCORE = { f16: 100, f18: 110, f14: 110, typhoon: 130, su57: 130, f35: 150, f22: 150 };
 const DIFF_MUL = { easy: 0.6, normal: 1, hard: 1.6 };
 const VOL = { off: 0, low: 0.45, normal: 0.8, high: 1.1 };
 
@@ -86,7 +89,7 @@ const HazeShader = {
 class Game {
   constructor() {
     this.AIRCRAFT = AIRCRAFT;
-    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: 'medium', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on' },
+    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: 'medium', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on', lang },
       JSON.parse(localStorage.getItem('fsim-settings') || '{}'));
     this.q = QUALITY[this.settings.quality] || QUALITY.medium;
     this.state = 'loading';
@@ -125,14 +128,14 @@ class Game {
     this.scene.add(this.camera);
 
     if (!AIRCRAFT[this.settings.ac]) this.settings.ac = 'f16';
-    this._progress(0.1, `${AIRCRAFT[this.settings.ac].name} yükleniyor, arazi hesaplanıyor…`);
+    this._progress(0.1, t('{ac} yükleniyor, arazi hesaplanıyor…', { ac: AIRCRAFT[this.settings.ac].name }));
     const terrainP = (window.__fsimTerrain || Promise.resolve(null)).then(t => t && t.N === this.q.terrainSeg ? t : null);
     const [terrain] = await Promise.all([terrainP, loadAircraft(this.settings.ac)]);
-    this._progress(0.6, 'Arazi ve şehir oluşturuluyor…');
+    this._progress(0.6, t('Arazi ve şehir oluşturuluyor…'));
     await new Promise(res => setTimeout(res, 30));
     this.world = new World(this.scene, r, this.q, this.settings.time, { terrain });
     setFlameNight(this.world.night);
-    this._progress(0.9, 'Efektler hazırlanıyor…');
+    this._progress(0.9, t('Efektler hazırlanıyor…'));
     this.effects = new Effects(this.scene, this.world);
     this.effects.onExplosion = (pos, scale) => this._onExplosion(pos, scale);
     this.weapons = new Weapons(this);
@@ -161,10 +164,11 @@ class Game {
 
     this._bindInput();
     this._buildMenu();
+    this._applyLang();
     window.addEventListener('resize', () => this._resize());
-    this._progress(0.95, 'Gölgelendiriciler derleniyor…');
+    this._progress(0.95, t('Gölgelendiriciler derleniyor…'));
     await (this.renderer.compileAsync ? this.renderer.compileAsync(this.scene, this.camera) : this.renderer.compile(this.scene, this.camera));
-    this._progress(1, 'Hazır');
+    this._progress(1, t('Hazır'));
     $('loading').classList.add('hidden');
     this.showMenu();
     this.clock = new THREE.Clock();
@@ -219,10 +223,11 @@ class Game {
   _parkedJets() {
     if (!AIRCRAFT_IDS.every(isAircraftLoaded)) return;
     const ap = this.world.apron;
-    const list = [['f16', 226], ['f18', 256], ['su57', 290], ['f35', 324], ['f22', 354]];
+    const list = [['f16', 226], ['f18', 256], ['su57', 290], ['f35', 324], ['f22', 354], ['typhoon', 386], ['f14', 418]];
     for (const [id, dx] of list) {
       const v = createAircraftVisual(id);
       v.setGear(true);
+      if (id === 'f14') v.setSweep(55 / 48);
       v.update({ engine: 0, input: { pitch: 0, roll: 0, yaw: 0 }, alpha: 0, gear: true, tvDeflect: { p: 0 } }, 0);
       v.flames.forEach(f => f.visible = false);
       v.hazes.forEach(h => h.visible = false);
@@ -242,7 +247,7 @@ class Game {
       const a = AIRCRAFT[id];
       const d = document.createElement('div');
       d.className = 'card' + (s.ac === id ? ' sel' : ''); d.dataset.v = id;
-      d.innerHTML = `<div class="t">${a.name} <span style="opacity:.5;font-weight:400">${a.nick}</span></div><div class="o">${a.origin}</div>`;
+      d.innerHTML = `<div class="t">${a.name} <span style="opacity:.5;font-weight:400">${a.nick}</span></div><div class="o">${acText(a, 'origin')}</div>`;
       d.onclick = () => { s.ac = id; [...cards.children].forEach(c => c.classList.toggle('sel', c.dataset.v === id)); this._showroom(); this._spec(); };
       cards.appendChild(d);
     });
@@ -262,10 +267,11 @@ class Game {
     seg('modeSeg', 'mode', modeCb); modeCb();
     seg('startSeg', 'start'); seg('enemySeg', 'enemies'); seg('enemyAcSeg', 'enemyAc'); seg('diffSeg', 'diff'); seg('wingSeg', 'wing'); seg('ctrlSeg', 'ctrl'); seg('kcSeg', 'killcam');
     const reload = (txt) => () => { localStorage.setItem('fsim-settings', JSON.stringify(s)); if (confirm(txt)) location.reload(); };
-    seg('qSeg', 'quality', reload('Grafik kalitesi değişikliği için sayfa yeniden yüklenecek. Devam?'));
-    seg('timeSeg', 'time', reload('Günün saati değişikliği için sayfa yeniden yüklenecek. Devam?'));
+    seg('qSeg', 'quality', reload(t('Grafik kalitesi değişikliği için sayfa yeniden yüklenecek. Devam?')));
+    seg('timeSeg', 'time', reload(t('Günün saati değişikliği için sayfa yeniden yüklenecek. Devam?')));
     const save = () => localStorage.setItem('fsim-settings', JSON.stringify(s));
     seg('volSeg', 'vol', () => { this.audio.setVolume(VOL[s.vol] ?? 0.8); save(); });
+    seg('langSeg', 'lang', () => { setLang(s.lang); save(); this._applyLang(); });
     seg('musSeg', 'music', () => { this.audio.setMusic(s.music === 'on'); if (s.music === 'on' && this.state === 'menu') { this.audio.init(); this.audio.startMusic(); } save(); });
     let hov = null;
     for (const id of ['menu', 'pause', 'dead']) {
@@ -279,21 +285,27 @@ class Game {
     $('respawnBtn').onclick = () => { $('dead').classList.add('hidden'); this.start(); };
   }
 
+  _applyLang() {
+    applyDom(I18N_ROOTS);
+    [...$('acCards').children].forEach(d => { const o = d.querySelector('.o'); if (o) o.textContent = acText(AIRCRAFT[d.dataset.v], 'origin'); });
+    this._spec();
+  }
+
   _spec() {
-    const a = AIRCRAFT[this.settings.ac], st = a.stats;
-    $('specPanel').innerHTML = `<h2>${a.name}</h2><div class="nick">${a.nick.toUpperCase()} · ${a.origin}</div>
-      <p>${a.desc}</p>
+    const a = AIRCRAFT[this.settings.ac], st = (k) => acStat(a, k);
+    $('specPanel').innerHTML = `<h2>${a.name}</h2><div class="nick">${a.nick.toUpperCase()} · ${acText(a, 'origin')}</div>
+      <p>${acText(a, 'desc')}</p>
       <table>
-        <tr><td>Azami hız</td><td>${st.speed}</td></tr>
-        <tr><td>İtki</td><td>${st.thrust}</td></tr>
-        <tr><td>İtki/ağırlık</td><td>${st.tw}</td></tr>
-        <tr><td>G limiti</td><td>${st.g}</td></tr>
-        <tr><td>Tonoz hızı</td><td>${st.roll}</td></tr>
-        <tr><td>İtki vektörü</td><td>${st.tvc}</td></tr>
-        <tr><td>Gizlilik</td><td>${st.stealth}</td></tr>
-        <tr><td>Top</td><td>${a.gun.name} · ${a.gun.ammo} mermi</td></tr>
-        <tr><td>Füzeler</td><td>${a.missiles.map(m => `${m.count}× ${m.name}`).join(', ')}</td></tr>
-        <tr><td>Karşı tedbir</td><td>${a.flares} flare/chaff</td></tr>
+        <tr><td>${t('Azami hız')}</td><td>${st('speed')}</td></tr>
+        <tr><td>${t('İtki')}</td><td>${st('thrust')}</td></tr>
+        <tr><td>${t('İtki/ağırlık')}</td><td>${st('tw')}</td></tr>
+        <tr><td>${t('G limiti')}</td><td>${st('g')}</td></tr>
+        <tr><td>${t('Tonoz hızı')}</td><td>${st('roll')}</td></tr>
+        <tr><td>${t('İtki vektörü')}</td><td>${st('tvc')}</td></tr>
+        <tr><td>${t('Gizlilik')}</td><td>${st('stealth')}</td></tr>
+        <tr><td>${t('Top')}</td><td>${a.gun.name} · ${a.gun.ammo} ${t('mermi')}</td></tr>
+        <tr><td>${t('Füzeler')}</td><td>${a.missiles.map(m => `${m.count}× ${m.name}`).join(', ')}</td></tr>
+        <tr><td>${t('Karşı tedbir')}</td><td>${a.flares} flare/chaff</td></tr>
       </table>`;
   }
 
@@ -340,7 +352,7 @@ class Game {
     const need = [s.ac, ...(s.enemyAc !== 'random' ? [s.enemyAc] : [])].filter(id => !isAircraftLoaded(id));
     if (need.length) {
       const b = $('startBtn'), txt = b.textContent;
-      b.textContent = 'Model yükleniyor…'; b.disabled = true;
+      b.textContent = t('Model yükleniyor…'); b.disabled = true;
       await Promise.all(need.map(id => loadAircraft(id)));
       b.textContent = txt; b.disabled = false;
     }
@@ -364,22 +376,22 @@ class Game {
       p.setGear(true);
       p.fm.onGround = true;
       p.fm.throttle = 0.0; p.fm.engine = 0.25;
-      this._hint('Pistte: Shift ile gaz ver (art yakıcı için tam gaz), ~300 km/sa hızda S ile burnu kaldır. G: iniş takımı.');
+      this._hint(t('Pistte: Shift ile gaz ver (art yakıcı için tam gaz), ~300 km/sa hızda S ile burnu kaldır. G: iniş takımı.'));
     } else if (s.mode === 'free') {
       p.spawn(new THREE.Vector3(-6000, 2500, 6000), 45 * D2R, 230, 0.8);
       p.setGear(false);
-      this._hint('Serbest uçuş. Şehir doğuda, havalimanı batıda. Pistte durunca ikmal/onarım yapılır.');
+      this._hint(t('Serbest uçuş. Şehir doğuda, havalimanı batıda. Pistte durunca ikmal/onarım yapılır.'));
     } else {
       p.spawn(new THREE.Vector3(-11000, 3500, 0), Math.PI / 2, 260, 0.9);
       p.setGear(false);
       for (let i = 0; i < s.wing; i++) {
-        const w = new Aircraft(this, s.ac, 0, { callsign: ['Kartal', 'Şahin'][i] });
+        const w = new Aircraft(this, s.ac, 0, { callsign: t(['Kartal', 'Şahin'][i]) });
         w.spawn(new THREE.Vector3(-11000 - 150 * (i + 1), 3500 + 40 * (i + 1), (i % 2 ? 1 : -1) * 180 * (i + 1)), Math.PI / 2, 260, 0.9);
         w.setGear(false);
         this.aircraft.push(w); this.pilots.push(new AIPilot(this, w, DIFFICULTY.normal));
       }
       this._spawnWave();
-      this._hint('Dogfight! T: hedef, R: silah, kilitlenince F: füze. N: füze kamerası, Alt: serbest bakış.');
+      this._hint(t('Dogfight! T: hedef, R: silah, kilitlenince F: füze. N: füze kamerası, Alt: serbest bakış.'));
     }
     this.aimFromAircraft();
     this.camQuat = p.fm.quat.clone();
@@ -411,7 +423,7 @@ class Game {
       this.pilots.push(new AIPilot(this, e, this.diff));
     }
     if (this.wave > 1) {
-      this.hud.msg(`DALGA ${this.wave}: ${count} düşman`, '#ffc14d', 4);
+      this.hud.msg(t('DALGA {n}: {c} düşman', { n: this.wave, c: count }), '#ffc14d', 4);
       this._refill(0.5);
     }
   }
@@ -422,8 +434,8 @@ class Game {
     p.hp = Math.min(p.maxHp, p.hp + p.maxHp * heal); p.fm.damageFactor = 0.55 + 0.45 * p.hp / p.maxHp;
   }
 
-  _hint(t) {
-    const h = $('hint'); h.textContent = t; h.classList.remove('hidden'); h.style.opacity = 1;
+  _hint(txt) {
+    const h = $('hint'); h.textContent = txt; h.classList.remove('hidden'); h.style.opacity = 1;
     clearTimeout(this._ht); this._ht = setTimeout(() => { h.style.opacity = 0; }, 7000);
   }
 
@@ -432,20 +444,20 @@ class Game {
 
   onKilled(ac, attacker, info) {
     if (ac.isPlayer) {
-      this.hud.msg(attacker ? `${attacker.callsign} (${attacker.spec.name}) seni düşürdü` : `Kaza: ${info}`, '#ff4a3d', 6);
+      this.hud.msg(attacker ? t('{who} seni düşürdü', { who: `${attacker.callsign} (${attacker.spec.name})` }) : t('Kaza: {info}', { info: t(info) }), '#ff4a3d', 6);
       this.missileCam = null; this.killCam = null;
       this.cam.deathT = 0;
       setTimeout(() => this._showDead(attacker, info), 4000);
     } else {
-      const who = attacker ? (attacker.isPlayer ? 'Sen' : attacker.callsign) : 'Kaza';
-      this.hud.msg(`${who} ➜ ${ac.callsign} (${ac.spec.name}) ${attacker ? 'düşürüldü' : info}`, attacker && attacker.team === 0 ? '#5dff9a' : '#ffc14d', 5);
+      const who = attacker ? (attacker.isPlayer ? t('Sen') : attacker.callsign) : t('Kaza');
+      this.hud.msg(`${who} ➜ ${ac.callsign} (${ac.spec.name}) ${attacker ? t('düşürüldü') : t(info)}`, attacker && attacker.team === 0 ? '#5dff9a' : '#ffc14d', 5);
       const byPlayer = (attacker && attacker.isPlayer) || (!attacker && ac.lastAttacker && ac.lastAttacker.isPlayer);
       if (byPlayer && ac.team !== 0) {
         this.stats.kills++;
         const pts = Math.round((KILL_SCORE[ac.id] || 100) * (DIFF_MUL[this.settings.diff] || 1));
         this.stats.score += pts;
         this._saveBest();
-        this.hud.msg(`+${pts} PUAN`, '#7affc1', 2.5);
+        this.hud.msg(t('+{n} PUAN', { n: pts }), '#7affc1', 2.5);
         this.hitMarker = { t: 0.7, kill: true };
         this.audio.hit(true);
         if (this.settings.killcam === 'on' && !this.warn.missileWarn && this.player.alive && !this.missileCam) {
@@ -482,17 +494,17 @@ class Game {
 
   onMissileLaunch(m) {
     this.audio.missileLaunch(m.owner);
-    if (m.target === this.player) this.hud.msg(`${m.owner.callsign} füze attı! (${m.spec.name})`, '#ff4a3d', 3);
+    if (m.target === this.player) this.hud.msg(t('{who} füze attı! ({m})', { who: m.owner.callsign, m: m.spec.name }), '#ff4a3d', 3);
     if (m.owner.isPlayer) this.lastMissile = m;
   }
 
   _showDead(attacker, info) {
     if (this.state !== 'play' || (this.player && this.player.alive)) return;
     this._saveBest();
-    $('deadTitle').textContent = attacker ? 'DÜŞÜRÜLDÜN' : 'KAZA';
-    const t = ((performance.now() - this.stats.start) / 1000) | 0;
-    const rec = this.stats.score > 0 && this.stats.score >= this.best ? ' <b style="color:#7affc1">YENİ REKOR!</b>' : '';
-    $('stats').innerHTML = `${attacker ? `${attacker.callsign} — ${attacker.spec.name}` : info}<br>Düşürülen: <b>${this.stats.kills}</b> · Dalga: ${this.wave} · Süre: ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}<br>Skor: <b>${this.stats.score}</b> · Rekor: ${this.best}${rec}`;
+    $('deadTitle').textContent = attacker ? t('DÜŞÜRÜLDÜN') : t('KAZA');
+    const sec = ((performance.now() - this.stats.start) / 1000) | 0;
+    const rec = this.stats.score > 0 && this.stats.score >= this.best ? ` <b style="color:#7affc1">${t('YENİ REKOR!')}</b>` : '';
+    $('stats').innerHTML = `${attacker ? `${attacker.callsign} — ${attacker.spec.name}` : t(info)}<br>${t('Düşürülen')}: <b>${this.stats.kills}</b> · ${t('Dalga')}: ${this.wave} · ${t('Süre')}: ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}<br>${t('Skor')}: <b>${this.stats.score}</b> · ${t('Rekor')}: ${this.best}${rec}`;
     $('dead').classList.remove('hidden');
     document.exitPointerLock && document.exitPointerLock();
   }
@@ -510,17 +522,18 @@ class Game {
       if (this.state !== 'play' || !this.player) return;
       const p = this.player;
       switch (e.code) {
-        case 'KeyG': if (!p.fm.onGround) { p.setGear(!p.fm.gear, false); this.audio.gear(); this.hud.msg(p.fm.gear ? 'İniş takımı AÇIK' : 'İniş takımı KAPALI'); } break;
+        case 'KeyG': if (!p.fm.onGround) { p.setGear(!p.fm.gear, false); this.audio.gear(); this.hud.msg(p.fm.gear ? t('İniş takımı AÇIK') : t('İniş takımı KAPALI')); } break;
         case 'KeyR': p.weapon = (p.weapon + 1) % (p.missiles.length + 1); p.lockT = 0; break;
         case 'Digit1': p.weapon = 0; break;
         case 'Digit2': p.weapon = 1; p.lockT = 0; break;
         case 'Digit3': if (p.missiles.length > 1) { p.weapon = 2; p.lockT = 0; } break;
+        case 'Digit4': if (p.missiles.length > 2) { p.weapon = 3; p.lockT = 0; } break;
         case 'KeyT': this._cycleTarget(); break;
         case 'KeyF': this._playerMissile(); break;
         case 'KeyX': p.dropFlares(); break;
         case 'KeyN': this._toggleMissileCam(); break;
-        case 'KeyC': this.camMode = (this.camMode + 1) % this.camModes.length; this.camPos = null; this.cam.init = false; this.hud.msg('Kamera: ' + ['Takip', 'Kokpit', 'Serbest yörünge', 'Hedef', 'Geçiş'][this.camMode]); break;
-        case 'KeyM': this.mouseAim = !this.mouseAim; this.aimFromAircraft(); this.hud.msg(this.mouseAim ? 'Kontrol: Fare ile nişan' : 'Kontrol: Klavye'); break;
+        case 'KeyC': this.camMode = (this.camMode + 1) % this.camModes.length; this.camPos = null; this.cam.init = false; this.hud.msg(t('Kamera') + ': ' + t(['Takip', 'Kokpit', 'Serbest yörünge', 'Hedef', 'Geçiş'][this.camMode])); break;
+        case 'KeyM': this.mouseAim = !this.mouseAim; this.aimFromAircraft(); this.hud.msg(this.mouseAim ? t('Kontrol: Fare ile nişan') : t('Kontrol: Klavye')); break;
         case 'KeyH': this.hud.visible = !this.hud.visible; break;
       }
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
@@ -567,7 +580,7 @@ class Game {
     if (this.missileCam) { this.missileCam = null; return; }
     const m = this.lastMissile;
     if (m && m.alive) { this.missileCam = { m, t: 0, end: 0, pos: m.p.clone() }; }
-    else this.hud.msg('Takip edilecek füze yok', '#ffc14d', 1.5);
+    else this.hud.msg(t('Takip edilecek füze yok'), '#ffc14d', 1.5);
   }
 
   aimFromAircraft() {
@@ -590,7 +603,7 @@ class Game {
     const i = enemies.indexOf(p.target);
     p.target = enemies[(i + 1) % enemies.length];
     p.lockT = 0;
-    this.hud.msg(`Hedef: ${p.target.callsign} (${p.target.spec.name})`);
+    this.hud.msg(t('Hedef: {t}', { t: `${p.target.callsign} (${p.target.spec.name})` }));
   }
 
   _playerMissile() {
@@ -600,11 +613,11 @@ class Game {
       const idx = p.missiles.findIndex(m => m.left > 0 && (!p.target || p.canLock(m.type, p.target)));
       if (idx < 0) return;
       p.weapon = idx + 1; p.lockT = 0;
-      this.hud.msg(`Silah: ${p.missiles[idx].name}`);
+      this.hud.msg(t('Silah: {w}', { w: p.missiles[idx].name }));
       return;
     }
-    if (p.missiles[p.weapon - 1].left <= 0) { this.hud.msg('Füze kalmadı', '#ffc14d'); return; }
-    if (p.fireMissile()) this.hud.msg(`${p.missiles[p.weapon - 1].name} ateşlendi${p.locked ? '' : ' (kilitsiz)'}`, '#ffc14d', 2);
+    if (p.missiles[p.weapon - 1].left <= 0) { this.hud.msg(t('Füze kalmadı'), '#ffc14d'); return; }
+    if (p.fireMissile()) this.hud.msg(t('{m} ateşlendi', { m: p.missiles[p.weapon - 1].name }) + (p.locked ? '' : t(' (kilitsiz)')), '#ffc14d', 2);
   }
 
   _playerControls(dt) {
@@ -654,12 +667,12 @@ class Game {
     if (fx.gloc > 0) {
       fx.gloc -= dt;
       fx.black = 1.1;
-      if (fx.gloc <= 0) { fx.black = 0.9; this.hud.msg('Bilinç geri geldi', '#7affc1', 2); }
+      if (fx.gloc <= 0) { fx.black = 0.9; this.hud.msg(t('Bilinç geri geldi'), '#7affc1', 2); }
     } else {
       if (g > tol) fx.black += (g - tol) * 0.11 * dt;
       else fx.black -= (g < 4 ? 0.32 : 0.12) * dt;
       fx.black = clamp(fx.black, 0, 1.1);
-      if (fx.black >= 1) { fx.gloc = 3.5; this.hud.msg('G-LOC! Bilinç kaybı', '#ff4a3d', 3); }
+      if (fx.black >= 1) { fx.gloc = 3.5; this.hud.msg(t('G-LOC! Bilinç kaybı'), '#ff4a3d', 3); }
     }
     if (g < -2.2) fx.red += (-2.2 - g) * 0.3 * dt; else fx.red -= 0.4 * dt;
     fx.red = clamp(fx.red, 0, 1);
@@ -769,7 +782,7 @@ class Game {
       const d = L * 2.5 + 40 + C.deathT * 3;
       cam.position.set(fm.pos.x + Math.cos(a) * d, fm.pos.y + 14 + C.deathT * 1.5, fm.pos.z + Math.sin(a) * d);
       cam.up.set(0, 1, 0); cam.lookAt(fm.pos);
-      this.cineCam = 'İMHA';
+      this.cineCam = t('İMHA');
       fov = 55;
     } else if (mode === 'missile') {
       const mc = this.missileCam, m = mc.m;
@@ -780,19 +793,19 @@ class Game {
         cam.position.copy(m.p).add(behind);
         cam.up.set(0, 1, 0);
         cam.lookAt(tgt ? _v3.copy(tgt) : _v3.copy(m.p).addScaledVector(m.dir, 200));
-        this.cineCam = `FÜZE KAMERASI · ${m.spec.name}${tgt ? ` · ${(m.p.distanceTo(tgt) / 1000).toFixed(1)} km` : ''}`;
+        this.cineCam = `${t('FÜZE KAMERASI')} · ${m.spec.name}${tgt ? ` · ${(m.p.distanceTo(tgt) / 1000).toFixed(1)} km` : ''}`;
       } else {
         mc.end += dt;
         cam.lookAt(mc.pos);
-        this.cineCam = 'FÜZE KAMERASI';
+        this.cineCam = t('FÜZE KAMERASI');
         if (mc.end > 1.6) { this.missileCam = null; C.init = false; }
       }
       fov = 55;
     } else if (mode === 'kill') {
-      const kc = this.killCam, t = kc.ac;
-      cam.position.copy(t.fm.pos).add(kc.off);
-      cam.up.set(0, 1, 0); cam.lookAt(t.fm.pos);
-      this.cineCam = `DÜŞÜRÜLDÜ · ${t.callsign} (${t.spec.name})`;
+      const kc = this.killCam, ka = kc.ac;
+      cam.position.copy(ka.fm.pos).add(kc.off);
+      cam.up.set(0, 1, 0); cam.lookAt(ka.fm.pos);
+      this.cineCam = `${t('DÜŞÜRÜLDÜ')} · ${ka.callsign} (${ka.spec.name})`;
       fov = 50;
       shakeOK = false;
     }
@@ -857,7 +870,7 @@ class Game {
       if (!need && !this.rearmDone) { this.rearm = 0; return; }
       if (!this.rearmDone) {
         this.rearm = Math.min(1, this.rearm + dt / 6);
-        if (this.rearm >= 1) { this._refill(1); this.rearmDone = true; this.hud.msg('İkmal ve onarım tamamlandı', '#7affc1', 3); setTimeout(() => { this.rearm = 0; }, 2000); }
+        if (this.rearm >= 1) { this._refill(1); this.rearmDone = true; this.hud.msg(t('İkmal ve onarım tamamlandı'), '#7affc1', 3); setTimeout(() => { this.rearm = 0; }, 2000); }
       }
     } else { this.rearm = 0; this.rearmDone = false; }
   }
@@ -921,7 +934,7 @@ class Game {
       this.waveEnding = true;
       const bonus = Math.round(200 * this.wave * (DIFF_MUL[this.settings.diff] || 1));
       this.stats.score += bonus; this._saveBest();
-      this.hud.msg(`DALGA ${this.wave} TAMAMLANDI  +${bonus}`, '#5dff9a', 4);
+      this.hud.msg(t('DALGA {n} TAMAMLANDI  +{b}', { n: this.wave, b: bonus }), '#5dff9a', 4);
       setTimeout(() => {
         this.waveEnding = false;
         if (this.state !== 'play' && this.state !== 'pause') return;
@@ -940,4 +953,4 @@ class Game {
 
 const game = new Game();
 window.game = game;
-game.init().catch(e => { console.error(e); $('loadtxt').textContent = 'Hata: ' + e.message; });
+game.init().catch(e => { console.error(e); $('loadtxt').textContent = t('Hata: {msg}', { msg: e.message }); });

@@ -36,6 +36,7 @@ export class FlightModel {
     this.crashed = false; this.crashReason = '';
     this.groundFn = null;
     this.tvDeflect = { p: 0, y: 0 };
+    this.sweep = spec.swing ? 0 : undefined;
   }
 
   forward(t = new THREE.Vector3()) { return t.copy(FWD).applyQuaternion(this.quat); }
@@ -59,12 +60,13 @@ export class FlightModel {
     return sg * (s.clMax * (1 - t) + Math.min(s.clMax * 0.85, post) * t);
   }
 
-  machDrag(M) {
+  machDrag(M, ws = 1) {
     const s = this.s;
     let f;
     if (M < 0.8) f = 1;
     else if (M < 1.05) f = 1 + (s.wave - 1) * smooth(0.8, 1.05, M);
     else f = s.wave - (s.wave - s.superDrag) * smooth(1.05, 1.6, M);
+    f = 1 + (f - 1) * ws;
     if (M > s.machMax - 0.1) f *= 1 + 10 * Math.pow(M - (s.machMax - 0.1), 2);
     return f;
   }
@@ -101,9 +103,16 @@ export class FlightModel {
     this.thrustN = T;
     this.thrustFrac = T / (s.thrustAB * Math.pow(atm.sigma, 0.7) * (1 + 0.32 * Math.min(this.mach, 2.2)));
 
+    let swK = 1, swD = 1, swW = 1;
+    if (s.swing) {
+      const tgt = this.onGround ? 0 : smooth(s.swing.m0, s.swing.m1, this.mach);
+      this.sweep += clamp(tgt - this.sweep, -dt * s.swing.rate, dt * s.swing.rate);
+      const sw = this.sweep;
+      swK = 1 - 0.15 * sw; swD = 1 + 1.6 * sw; swW = 1.5 - sw;
+    }
     const aa = Math.abs(alpha), as = s.alphaStall * D2R;
-    const cl = this.CL(alpha) + (this.gear && Math.abs(alpha) < as ? 0.3 * Math.min(1, Math.abs(alpha) / (8 * D2R)) * Math.sign(alpha) : 0);
-    const cd = s.cd0 * this.machDrag(this.mach) + s.k * Math.min(cl * cl, s.clMax * s.clMax)
+    const cl = swK * this.CL(alpha) + (this.gear && Math.abs(alpha) < as ? 0.3 * Math.min(1, Math.abs(alpha) / (8 * D2R)) * Math.sign(alpha) : 0);
+    const cd = s.cd0 * this.machDrag(this.mach, swW) + s.k * swD * Math.min(cl * cl, s.clMax * s.clMax)
       + 1.35 * Math.pow(Math.sin(aa), 2) * smooth(as * 0.7, as + 15 * D2R, aa)
       + (this.gear ? 0.022 : 0) + (inp.brake && !this.onGround ? 0.07 : 0);
     this.stalled = aa > as && !this.onGround;
