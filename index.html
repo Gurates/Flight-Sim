@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>FSim — Jet Combat Simulator</title>
 <style>
   * { box-sizing: border-box; }
@@ -58,12 +60,46 @@
   .panel h2 { margin: 0 0 8px; font-weight: 300; letter-spacing: 6px; }
   .panel .btn { display: block; width: 100%; margin-top: 10px; }
   #stats { font-size: 13px; opacity: .8; margin: 10px 0; line-height: 1.6; }
+  .mobile-only { display: none !important; }
+  body.mobile .mobile-only { display: flex !important; }
+  body.mobile .desktop-only { display: none !important; }
+  body.mobile { touch-action: none; -webkit-user-select: none; user-select: none; }
+  body.mobile .menu-left, body.mobile #specPanel { touch-action: pan-y; }
+  #rotate { display: none; position: fixed; inset: 0; z-index: 40; background: #05080c; color: #e8eef5; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-size: 16px; text-align: center; padding: 20px; }
+  #rotate .ph { width: 46px; height: 76px; border: 3px solid #7affc1; border-radius: 8px; animation: rot 1.8s ease-in-out infinite; }
+  @keyframes rot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) { body.mobile.ingame #rotate { display: flex; } }
+  @media (max-width: 760px) and (orientation: portrait) {
+    .menu-left { width: 100%; padding: 22px 18px; }
+    #specPanel { display: none !important; }
+    #menu { background: rgba(5,8,12,.82); }
+  }
+  @media (max-height: 540px) {
+    .menu-left { width: min(520px, 56vw); padding: 14px 18px 0; }
+    .logo { font-size: 30px; letter-spacing: 8px; }
+    .sub { margin: 2px 0 10px; }
+    .tabs { margin-bottom: 12px; }
+    .tabs button { padding: 8px 12px; }
+    .sect { margin-bottom: 12px; }
+    .card { padding: 7px 10px; }
+    .card .t { font-size: 14px; }
+    .seg button { padding: 6px 10px; font-size: 12px; }
+    .row { margin: 5px 0; }
+    .row label { width: 110px; font-size: 12px; }
+    .btn.primary { padding: 10px; font-size: 15px; margin: 6px 0 10px; }
+    #specPanel { right: 12px; bottom: 12px; width: 40vw; max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; }
+    #specPanel h2 { font-size: 18px; }
+    #specPanel p { font-size: 12px; margin: 6px 0; }
+    #specPanel table { font-size: 11.5px; }
+    .panel { padding: 16px 22px; }
+  }
   #hint { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: rgba(0,0,0,.5); padding: 6px 14px; border-radius: 4px; font-size: 12px; z-index: 10; pointer-events: none; transition: opacity 1s; }
 </style>
 <script>
 window.__fsimTerrain = new Promise((res) => {
   try {
-    const q = (JSON.parse(localStorage.getItem('fsim-settings') || '{}').quality) || 'medium';
+    const mob = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
+    const q = (JSON.parse(localStorage.getItem('fsim-settings') || '{}').quality) || (mob ? 'low' : 'medium');
     const N = { low: 448, medium: 640, high: 896 }[q] || 640;
     const K = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
     const grid = new Float32Array((N + 1) * (N + 1));
@@ -89,6 +125,7 @@ window.__fsimTerrain = new Promise((res) => {
 <div id="app"></div>
 <canvas id="hud"></canvas>
 <div id="hint" class="hidden"></div>
+<div id="rotate"><div class="ph"></div><div id="rotateTxt">Telefonu yatay çevirin</div></div>
 
 <div id="loading">
   <h1>F-<b style="color:#7affc1">SIM</b></h1>
@@ -149,7 +186,13 @@ window.__fsimTerrain = new Promise((res) => {
     </div>
     <div class="sect">
       <h3>Görüntü ve kontrol</h3>
-      <div class="row"><label>Kontrol</label>
+      <div class="row mobile-only"><label>Mobil kontrol</label>
+        <div class="seg" id="mctlSeg"><button data-v="gyro">Jiroskop</button><button data-v="stick">Dokunmatik çubuk</button></div>
+      </div>
+      <div class="row mobile-only"><label>Jiroskop hassasiyeti</label>
+        <div class="seg" id="gsensSeg"><button data-v="low">Düşük</button><button data-v="normal">Normal</button><button data-v="high">Yüksek</button></div>
+      </div>
+      <div class="row desktop-only"><label>Kontrol</label>
         <div class="seg" id="ctrlSeg"><button data-v="mouse" class="sel">Fare ile nişan</button><button data-v="kb">Klavye</button></div>
       </div>
       <div class="row"><label>Grafik kalitesi</label>
@@ -174,7 +217,18 @@ window.__fsimTerrain = new Promise((res) => {
     </div>
 
     <div class="tab hidden" data-t="controls">
-    <div class="sect">
+    <div class="sect mobile-only" style="flex-direction: column">
+      <h3>Dokunmatik</h3>
+      <div class="help" style="columns: 1">
+        Telefonu eğ: burun ve tonoz (jiroskop)<br>
+        Sol kenar: gaz kolu (üst bölüm art yakıcı)<br>
+        GUN: top · MSL: füze · FLR: flare<br>
+        TGT: hedef · WPN: silah · CAM: kamera<br>
+        TVC: süper manevra · BRK: fren · GEAR: iniş takımı<br>
+        ⊕: jiroskobu ortala · ❚❚: duraklat
+      </div>
+    </div>
+    <div class="sect desktop-only" style="display: block">
       <h3>Klavye ve fare</h3>
       <div class="help">
         <kbd>W</kbd>/<kbd>S</kbd> burun aşağı/yukarı<br>

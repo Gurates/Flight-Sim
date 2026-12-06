@@ -14,8 +14,9 @@ import { AIPilot, steerToward } from './ai.js';
 import { HUD } from './hud.js';
 import { AudioSys } from './audio.js';
 import { t, acText, acStat, applyDom, setLang, lang } from './i18n.js';
+import { TouchControls, IS_MOBILE } from './touch.js';
 
-const I18N_ROOTS = ['loading', 'menu', 'pause', 'dead'];
+const I18N_ROOTS = ['loading', 'menu', 'pause', 'dead', 'rotate'];
 
 const $ = (id) => document.getElementById(id);
 const D2R = Math.PI / 180;
@@ -89,7 +90,7 @@ const HazeShader = {
 class Game {
   constructor() {
     this.AIRCRAFT = AIRCRAFT;
-    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: 'medium', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on', lang },
+    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: IS_MOBILE ? 'low' : 'medium', mctl: 'gyro', gsens: 'normal', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on', lang },
       JSON.parse(localStorage.getItem('fsim-settings') || '{}'));
     this.q = QUALITY[this.settings.quality] || QUALITY.medium;
     this.state = 'loading';
@@ -140,6 +141,8 @@ class Game {
     this.effects.onExplosion = (pos, scale) => this._onExplosion(pos, scale);
     this.weapons = new Weapons(this);
     this.hud = new HUD($('hud'));
+    this.mobile = IS_MOBILE;
+    if (this.mobile) { this.touch = new TouchControls(this); this.hud.mobile = true; this.hud.resize(); }
     this.audio.setListener(this.camera);
 
     const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: this.q.msaa });
@@ -278,7 +281,12 @@ class Game {
       $(id).addEventListener('click', (e) => { if (e.target.closest('button, .card')) this.audio.uiClick(); });
       $(id).addEventListener('mouseover', (e) => { const b = e.target.closest('button, .card'); if (b && b !== hov) this.audio.uiHover(); hov = b; });
     }
-    $('startBtn').onclick = () => { localStorage.setItem('fsim-settings', JSON.stringify(s)); this.audio.init(); this.start(); };
+    $('startBtn').onclick = () => {
+      localStorage.setItem('fsim-settings', JSON.stringify(s)); this.audio.init();
+      if (this.touch) { this.touch.configure(s.mctl, s.gsens); this.touch.enable(); }
+      this.start();
+    };
+    seg('mctlSeg', 'mctl', save); seg('gsensSeg', 'gsens', save);
     $('resumeBtn').onclick = () => this.resume();
     $('restartBtn').onclick = () => { $('pause').classList.add('hidden'); this.start(); };
     $('menuBtn').onclick = $('menuBtn2').onclick = () => { $('pause').classList.add('hidden'); $('dead').classList.add('hidden'); this.showMenu(); };
@@ -360,7 +368,7 @@ class Game {
     if (this.show) { this.scene.remove(this.show.obj); this.show = null; }
     this._clearBattle();
     this.diff = DIFFICULTY[s.diff];
-    this.mouseAim = s.ctrl === 'mouse';
+    this.mouseAim = s.ctrl === 'mouse' && !this.mobile;
     this.stats = { kills: 0, score: 0, start: performance.now() };
     this.wave = 0;
     this.waveEnding = false;
@@ -401,6 +409,7 @@ class Game {
     this.state = 'play';
     this.hud.visible = true;
     this.hud.messages = [];
+    if (this.touch) this.touch.onStart();
   }
 
   _spawnWave() {
@@ -543,7 +552,7 @@ class Game {
     const cv = this.renderer.domElement;
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('mousedown', (e) => {
-      if (this.state !== 'play') return;
+      if (this.state !== 'play' || this.mobile) return;
       this.audio.init();
       if (!document.pointerLockElement) { cv.requestPointerLock(); }
       if (e.button === 0) this.mouseFire = true;
@@ -626,6 +635,8 @@ class Game {
     let kp = axis('KeyS', 'KeyW') + axis('ArrowDown', 'ArrowUp');
     let kr = axis('KeyD', 'KeyA') + axis('ArrowRight', 'ArrowLeft');
     let ky = axis('KeyE', 'KeyQ');
+    if (this.touch) { kp += this.touch.axes.pitch; kr += this.touch.axes.roll; }
+    if (this.touchThrottle != null) { fm.throttle = this.touchThrottle; this.touchThrottle = null; }
     const gloc = this.fx.gloc > 0;
     if (gloc) { kp = 0; kr = 0; ky = 0; }
     const ramp = (cur, tgt, rate) => cur + clamp(tgt - cur, -rate * dt, rate * dt);
@@ -877,6 +888,7 @@ class Game {
 
   loop() {
     const rdt = Math.min(0.05, this.clock.getDelta());
+    if (this.touch) this.touch.update();
     this.time += rdt;
     if (this.state === 'menu') {
       this._menuCamera(rdt);

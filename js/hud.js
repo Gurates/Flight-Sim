@@ -15,7 +15,8 @@ export class HUD {
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.cv.width = innerWidth * dpr; this.cv.height = innerHeight * dpr;
-    this.dpr = dpr; this.W = innerWidth; this.H = innerHeight;
+    this.s = this.mobile ? Math.max(0.5, Math.min(1, Math.min(innerWidth, innerHeight) / 720)) : 1;
+    this.dpr = dpr; this.W = innerWidth / this.s; this.H = innerHeight / this.s;
   }
   msg(text, color = GREEN, time = 3) { this.messages.push({ text, color, t: time }); if (this.messages.length > 6) this.messages.shift(); }
 
@@ -27,7 +28,7 @@ export class HUD {
 
   draw(game, dt) {
     const c = this.ctx, W = this.W, H = this.H;
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.setTransform(this.dpr * this.s, 0, 0, this.dpr * this.s, 0, 0);
     c.clearRect(0, 0, W, H);
     for (const m of this.messages) m.t -= dt;
     this.messages = this.messages.filter(m => m.t > 0);
@@ -80,7 +81,8 @@ export class HUD {
 
     this._targets(c, game, cam);
     this._weapons(c, p, W, H);
-    this._radar(c, game, 110, H - 120, 90);
+    if (this.mobile) this._radar(c, game, 130 / this.s, H - 75 / this.s, 90);
+    else this._radar(c, game, 110, H - 120, 90);
     this._hp(c, p, W, H);
     this._warnings(c, game, W, H);
     this._score(c, game, W, H);
@@ -101,7 +103,7 @@ export class HUD {
     const s = game.stats;
     if (!s) return;
     c.textAlign = 'left'; c.font = '600 13px Consolas, monospace';
-    const x = 24, y = 34;
+    const x = this.mobile ? 24 + 56 / this.s : 24, y = this.mobile ? 34 + 50 / this.s : 34;
     if (game.settings.mode === 'dogfight') {
       const left = game.aircraft.filter(a => a.alive && a.team !== game.player.team).length;
       c.fillStyle = 'rgba(0,20,10,0.35)'; c.fillRect(x - 10, y - 20, 190, 92);
@@ -292,7 +294,7 @@ export class HUD {
   }
 
   _weapons(c, p, W, H) {
-    const x = W - 250, y = H - 150;
+    const x = this.mobile ? W - 250 - 70 / this.s : W - 250, y = this.mobile ? 200 : H - 150;
     c.fillStyle = 'rgba(0,20,10,0.35)'; c.fillRect(x - 10, y - 24, 240, 140);
     c.fillStyle = GREEN; c.textAlign = 'left'; c.font = '600 13px Consolas, monospace';
     const rows = [[`GUN  ${p.spec.gun.name}`, p.ammo]];
