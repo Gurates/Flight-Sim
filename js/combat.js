@@ -74,12 +74,15 @@ export class Aircraft {
     this.t += dt;
     const fx = this.game.effects;
     if (this.dying) { this._updateDying(dt); return; }
-    this.fm.step(dt);
-    if (this.fm.crashed) {
-      this.hp = 0;
-      this.game.onKilled(this, null, this.fm.crashReason);
-      this.explodeFinal();
-      return;
+    if (this.remote) this.game.net.drive(this, dt);
+    else {
+      this.fm.step(dt);
+      if (this.fm.crashed) {
+        this.hp = 0;
+        this.game.onKilled(this, null, this.fm.crashReason);
+        this.explodeFinal();
+        return;
+      }
     }
     this.syncVisual();
     this.visual.update(this.fm, this.t);
@@ -129,7 +132,7 @@ export class Aircraft {
       this.gunAcc += dt * this.spec.gun.rps;
       while (this.gunAcc >= 1 && this.ammo > 0) { this.gunAcc--; this.game.weapons.fireBullet(this); }
     } else this.gunAcc = Math.min(this.gunAcc, 0.99);
-    this._updateLock(dt);
+    if (!this.remote) this._updateLock(dt);
   }
 
   weaponType() { return this.weapon === 0 ? 'gun' : this.missiles[this.weapon - 1].type; }
@@ -187,6 +190,7 @@ export class Aircraft {
 
   damage(amount, attacker) {
     if (!this.alive) return;
+    if (this.remote) { if (attacker && attacker.isPlayer) this.game.net.hit(this.remote.pid, amount); return; }
     this.hp -= amount;
     if (attacker) this.lastAttacker = attacker;
     if (this.isPlayer) this.game.onPlayerDamaged && this.game.onPlayerDamaged(amount, attacker);
@@ -305,14 +309,15 @@ export class Weapons {
       const v = fm.vel.clone().multiplyScalar(0.6).addScaledVector(fm.right(_a), side * 25).addScaledVector(fm.up(_b), -15);
       this.flares.push({ p: fm.pos.clone(), v, life: 4, owner: ac, fm: { pos: null, vel: null } });
     }
-    const flares = this.flares.slice(-2);
+    const flares = this.flares.slice(-2), net = this.game.net;
     for (const ms of this.missiles) {
-      if (!ms.alive || ms.target !== ac) continue;
+      if (ac.remote || !ms.alive || ms.target !== ac) continue;
       const d = ms.p.distanceTo(fm.pos);
       if (d > 4000) continue;
       const chance = ms.spec.type === 'ir' ? 0.32 : 0.14;
-      if (Math.random() < chance) ms.target = { decoy: flares[0] };
+      if (Math.random() < chance) { ms.target = { decoy: flares[0] }; net && net.decoyed(ms); }
     }
+    if (ac.isPlayer && net) net.flare();
     this.game.audio && this.game.audio.flare(ac);
   }
 
@@ -326,7 +331,7 @@ export class Weapons {
       b.v.y -= G * dt;
       b.p.addScaledVector(b.v, dt);
       let hit = false;
-      for (const ac of acs) {
+      if (!b.owner.remote) for (const ac of acs) {
         if (ac === b.owner || !ac.alive) continue;
         if (segSphere(_a, b.p, ac.fm.pos, ac.radius)) {
           ac.damage(b.dmg, b.owner); fx.smallHit(b.p); hit = true;
@@ -373,7 +378,7 @@ export class Weapons {
           speed -= Math.min(ang, maxTurn) / dt * 0.5 * dt * 40;
         }
         if (dist < m.minDist) m.minDist = dist;
-        if (m.target && !m.target.decoy && (dist < 14 || (m.minDist < 45 && dist > m.minDist + 3))) {
+        if (m.auth !== false && m.target && !m.target.decoy && (dist < 14 || (m.minDist < 45 && dist > m.minDist + 3))) {
           const dmg = dist < 14 ? 95 : 95 * (1 - (m.minDist - 14) / 40);
           if (m.owner.isPlayer) this.game.onPlayerHit && this.game.onPlayerHit(m.target, true);
           m.target.damage(dmg, m.owner);
@@ -413,6 +418,7 @@ export class Weapons {
 
   _detonate(m, i) {
     m.alive = false;
+    this.game.net && this.game.net.detonated(m);
     this.game.effects.explosion(m.p, m.v, 0.45);
     this.game.audio && this.game.audio.explosion(m.p, 0.6);
     for (const ac of this.game.aircraft) {

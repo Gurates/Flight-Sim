@@ -16,6 +16,20 @@ const F22_SURFACES = {
 };
 
 const pending = {};
+let texMax = 0;
+export function setTexMax(n) { texMax = n; }
+const TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'];
+function shrinkTex(t, done) {
+  if (!t || !t.image || done.has(t.source)) return;
+  done.add(t.source);
+  const im = t.image, w = im.width, h = im.height;
+  if (!w || Math.max(w, h) <= texMax) return;
+  const k = texMax / Math.max(w, h), cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+  t.image = cv; t.needsUpdate = true;
+  if (im.close) im.close();
+}
 export function loadAircraft(id) {
   if (!pending[id]) pending[id] = loader.loadAsync(AIRCRAFT[id].file).then(g => {
     clips[id] = g.animations && g.animations[0];
@@ -54,10 +68,12 @@ function prepare(id, root, clip) {
       pivot.attach(n);
     }
   }
+  const shrunk = new Set();
   root.traverse(o => {
     if (!o.isMesh) return;
     o.castShadow = true; o.receiveShadow = true;
     const m = o.material;
+    if (texMax) for (const mm of [].concat(m)) for (const k of TEX_KEYS) shrinkTex(mm[k], shrunk);
     if (o.isSkinnedMesh) o.frustumCulled = false;
     if (src) {
       if (m.map) m.map.anisotropy = 8;

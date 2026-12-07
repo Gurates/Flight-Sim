@@ -5,6 +5,13 @@ const D2R = Math.PI / 180;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _u = new THREE.Vector3();
 const GREEN = '#5dff9a', RED = '#ff4a3d', BLUE = '#58b4ff', AMBER = '#ffc14d';
 
+let probe = null;
+function safeInsets() {
+  if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)'; document.body.appendChild(probe); }
+  const cs = getComputedStyle(probe), l = parseFloat(cs.paddingLeft) || 0, r = parseFloat(cs.paddingRight) || 0, m = Math.max(l, r);
+  return { l: m, r: m };
+}
+
 export class HUD {
   constructor(canvas) {
     this.cv = canvas; this.ctx = canvas.getContext('2d');
@@ -16,20 +23,23 @@ export class HUD {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.cv.width = innerWidth * dpr; this.cv.height = innerHeight * dpr;
     this.s = this.mobile ? Math.max(0.5, Math.min(1, Math.min(innerWidth, innerHeight) / 720)) : 1;
-    this.dpr = dpr; this.W = innerWidth / this.s; this.H = innerHeight / this.s;
+    const sa = this.mobile ? safeInsets() : { l: 0, r: 0 };
+    this.sl = sa.l; this.ox = sa.l / this.s; this.FW = innerWidth / this.s;
+    this.dpr = dpr; this.W = (innerWidth - sa.l - sa.r) / this.s; this.H = innerHeight / this.s;
   }
   msg(text, color = GREEN, time = 3) { this.messages.push({ text, color, t: time }); if (this.messages.length > 6) this.messages.shift(); }
 
   project(p, cam) {
     _v.copy(p).project(cam);
     const behind = _v.z > 1;
-    return { x: (_v.x * 0.5 + 0.5) * this.W, y: (-_v.y * 0.5 + 0.5) * this.H, behind, on: !behind && Math.abs(_v.x) < 1 && Math.abs(_v.y) < 1 };
+    return { x: (_v.x * 0.5 + 0.5) * this.FW - this.ox, y: (-_v.y * 0.5 + 0.5) * this.H, behind, on: !behind && Math.abs(_v.x) < 1 && Math.abs(_v.y) < 1 };
   }
 
   draw(game, dt) {
     const c = this.ctx, W = this.W, H = this.H;
-    c.setTransform(this.dpr * this.s, 0, 0, this.dpr * this.s, 0, 0);
-    c.clearRect(0, 0, W, H);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, this.cv.width, this.cv.height);
+    c.setTransform(this.dpr * this.s, 0, 0, this.dpr * this.s, this.sl * this.dpr, 0);
     for (const m of this.messages) m.t -= dt;
     this.messages = this.messages.filter(m => m.t > 0);
     const p = game.player;
@@ -113,6 +123,14 @@ export class HUD {
       c.fillText(`${lb('DALGA')}${game.wave}`, x, y + 20);
       c.fillText(`${lb('DÜŞMAN')}${left}`, x, y + 40);
       c.fillStyle = AMBER; c.fillText(`${lb('REKOR')}${game.best || 0}`, x, y + 60);
+    } else if (game.online) {
+      const n = game.net, rows = [...n.players.values()].sort((a, b) => b.k - a.k || a.d - b.d);
+      c.fillStyle = 'rgba(0,20,10,0.35)'; c.fillRect(x - 10, y - 20, 210, 32 + rows.length * 18);
+      c.fillStyle = AMBER; c.fillText(`${t('ODA')} ${n.code}`.padEnd(17) + 'K/D', x, y);
+      rows.forEach((p, i) => {
+        c.fillStyle = p.pid === n.me ? '#7affc1' : GREEN;
+        c.fillText(p.name.padEnd(16).slice(0, 16) + ` ${p.k}/${p.d}`, x, y + 20 + i * 18);
+      });
     }
     if (game.rearm > 0) {
       c.fillStyle = AMBER; c.textAlign = 'center'; c.font = '600 16px Consolas, monospace';

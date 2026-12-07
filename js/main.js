@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AIRCRAFT, AIRCRAFT_IDS, DIFFICULTY } from './data.js';
 import { loadBuildingAssets } from './buildings.js';
 import { World, RUNWAY, WORLD, TIME_PRESETS } from './world.js';
-import { loadAircraft, isAircraftLoaded, createAircraftVisual, setFlameNight } from './models.js';
+import { loadAircraft, isAircraftLoaded, createAircraftVisual, setFlameNight, setTexMax } from './models.js';
 import { Effects } from './effects.js';
 import { Aircraft, Weapons, gunLeadPoint } from './combat.js';
 import { AIPilot, steerToward } from './ai.js';
@@ -15,10 +15,12 @@ import { HUD } from './hud.js';
 import { AudioSys } from './audio.js';
 import { t, acText, acStat, applyDom, setLang, lang } from './i18n.js';
 import { TouchControls, IS_MOBILE } from './touch.js';
+import { Net, cleanName } from './net.js';
 
 const I18N_ROOTS = ['loading', 'menu', 'pause', 'dead', 'rotate'];
 
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const D2R = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -33,6 +35,8 @@ const QUALITY = {
 const KILL_SCORE = { f16: 100, f18: 110, f14: 110, typhoon: 130, su57: 130, f35: 150, f22: 150 };
 const DIFF_MUL = { easy: 0.6, normal: 1, hard: 1.6 };
 const VOL = { off: 0, low: 0.45, normal: 0.8, high: 1.1 };
+const MOBILE_POOL = ['f16', 'su57', 'f22', 'typhoon'];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 const GradeShader = {
   uniforms: {
@@ -90,16 +94,17 @@ const HazeShader = {
 class Game {
   constructor() {
     this.AIRCRAFT = AIRCRAFT;
-    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: IS_MOBILE ? 'low' : 'medium', mctl: 'gyro', gsens: 'normal', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on', lang },
+    this.settings = Object.assign({ ac: 'f16', mode: 'free', start: 'runway', enemies: 1, enemyAc: 'random', diff: 'normal', wing: 0, ctrl: 'mouse', quality: IS_MOBILE ? 'low' : 'medium', mctl: 'gyro', gsens: 'normal', time: 'sunset', killcam: 'on', vol: 'normal', music: 'on', lang, name: 'Pilot' + Math.floor(100 + Math.random() * 900) },
       JSON.parse(localStorage.getItem('fsim-settings') || '{}'));
+    if (IS_MOBILE && !this.settings.mq) { this.settings.quality = 'low'; this.settings.mq = 1; localStorage.setItem('fsim-settings', JSON.stringify(this.settings)); }
+    if (IS_MOBILE) setTexMax(1024);
     this.q = QUALITY[this.settings.quality] || QUALITY.medium;
     this.state = 'loading';
     this.audio = new AudioSys();
     this.audio.vol = VOL[this.settings.vol] ?? 0.8;
     this.audio.musicOn = this.settings.music !== 'off';
     const unlock = () => { this.audio.init(); if (this.state === 'menu') this.audio.startMusic(); };
-    addEventListener('pointerdown', unlock, { once: true });
-    addEventListener('keydown', unlock, { once: true });
+    for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) addEventListener(ev, unlock, { once: true });
     this.aircraft = []; this.pilots = [];
     this.keys = {};
     this.warn = {};
@@ -114,11 +119,15 @@ class Game {
     this.timeScale = 1;
     this.best = +(localStorage.getItem('fsim-best') || 0);
     this.fx = { black: 0, red: 0, dmg: 0, gloc: 0, sunVis: 0, sunOcc: 0 };
+    this.net = new Net(this);
+    this.net.onChange = () => this._netUi();
   }
+
+  get online() { return this.net.live; }
 
   async init() {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.q.pr);
+    r.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE ? 1.5 : 2) * this.q.pr);
     r.setSize(innerWidth, innerHeight);
     const tp = TIME_PRESETS[this.settings.time] || TIME_PRESETS.sunset;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = tp.exposure;
@@ -154,6 +163,7 @@ class Game {
     this.depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
     this.hazePass = new ShaderPass(HazeShader);
     this.hazePass.uniforms.tHaze.value = this.hazeRT.texture;
+    this.hazePass.enabled = !IS_MOBILE;
     this.composer.addPass(this.hazePass);
     if (this.q.bloom) {
       const th = this.world.night > 0.9 ? 1.4 : this.world.night > 0.3 ? 3.0 : 4.0;
@@ -177,9 +187,11 @@ class Game {
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.loop());
 
-    this.allAircraft = Promise.all(AIRCRAFT_IDS.map(id => loadAircraft(id))).catch(e => console.warn('Uçak modeli yüklenemedi', e));
-    this.allAircraft.then(() => this._parkedJets());
-    loadBuildingAssets(this.q.texMax).then(a => this.world.attachBuildings(a)).catch(e => console.warn('Bina modelleri yüklenemedi', e));
+    if (!this.mobile) {
+      this.allAircraft = Promise.all(AIRCRAFT_IDS.map(id => loadAircraft(id))).catch(e => console.warn('Uçak modeli yüklenemedi', e));
+      this.allAircraft.then(() => this._parkedJets());
+    }
+    loadBuildingAssets(this.q.texMax, null, this.mobile).then(a => this.world.attachBuildings(a)).catch(e => console.warn('Bina modelleri yüklenemedi', e));
   }
 
   _progress(f, txt) { $('loadbar').style.width = (f * 100) + '%'; $('loadtxt').textContent = txt; }
@@ -193,11 +205,13 @@ class Game {
   }
 
   _sizeHaze() {
+    if (IS_MOBILE) return;
     const pr = this.renderer.getPixelRatio();
     this.hazeRT.setSize(Math.max(1, Math.round(innerWidth * pr / 2)), Math.max(1, Math.round(innerHeight * pr / 2)));
   }
 
   _renderHaze() {
+    if (!this.hazePass.enabled) return;
     const r = this.renderer, cam = this.camera, sc = this.scene;
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
@@ -266,7 +280,7 @@ class Game {
         b.onclick = () => { s[key] = isNaN(+b.dataset.v) ? b.dataset.v : +b.dataset.v; [...el.children].forEach(x => x.classList.toggle('sel', x === b)); cb && cb(); };
       });
     };
-    const modeCb = () => { $('freeOpts').classList.toggle('hidden', s.mode !== 'free'); $('dfOpts').classList.toggle('hidden', s.mode !== 'dogfight'); };
+    const modeCb = () => { $('freeOpts').classList.toggle('hidden', s.mode !== 'free'); $('dfOpts').classList.toggle('hidden', s.mode !== 'dogfight'); $('onOpts').classList.toggle('hidden', s.mode !== 'online'); };
     seg('modeSeg', 'mode', modeCb); modeCb();
     seg('startSeg', 'start'); seg('enemySeg', 'enemies'); seg('enemyAcSeg', 'enemyAc'); seg('diffSeg', 'diff'); seg('wingSeg', 'wing'); seg('ctrlSeg', 'ctrl'); seg('kcSeg', 'killcam');
     const reload = (txt) => () => { localStorage.setItem('fsim-settings', JSON.stringify(s)); if (confirm(txt)) location.reload(); };
@@ -281,7 +295,17 @@ class Game {
       $(id).addEventListener('click', (e) => { if (e.target.closest('button, .card')) this.audio.uiClick(); });
       $(id).addEventListener('mouseover', (e) => { const b = e.target.closest('button, .card'); if (b && b !== hov) this.audio.uiHover(); hov = b; });
     }
+    const nm = $('netName');
+    nm.value = s.name;
+    nm.onchange = () => { s.name = nm.value = cleanName(nm.value); save(); };
+    $('netCreate').onclick = () => { s.name = nm.value = cleanName(nm.value); save(); this.net.create(s.name, s.ac); };
+    $('netJoin').onclick = () => { s.name = nm.value = cleanName(nm.value); save(); this.net.join($('netJoinCode').value, s.name, s.ac); };
+    $('netJoinCode').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') $('netJoin').click(); };
+    nm.onkeydown = (e) => e.stopPropagation();
+    $('netLeave').onclick = () => this.net.leave();
+    this._netUi();
     $('startBtn').onclick = () => {
+      if (s.mode === 'online' && !this.net.active) { this.net._setStatus(t('Önce bir oda oluşturun veya bir odaya katılın')); return; }
       localStorage.setItem('fsim-settings', JSON.stringify(s)); this.audio.init();
       if (this.touch) { this.touch.configure(s.mctl, s.gsens); this.touch.enable(); }
       this.start();
@@ -291,6 +315,19 @@ class Game {
     $('restartBtn').onclick = () => { $('pause').classList.add('hidden'); this.start(); };
     $('menuBtn').onclick = $('menuBtn2').onclick = () => { $('pause').classList.add('hidden'); $('dead').classList.add('hidden'); this.showMenu(); };
     $('respawnBtn').onclick = () => { $('dead').classList.add('hidden'); this.start(); };
+  }
+
+  _netUi() {
+    const n = this.net, on = n.active;
+    if (!$('netIdle')) return;
+    $('netIdle').classList.toggle('hidden', on);
+    $('netRoom').classList.toggle('hidden', !on);
+    $('netCreate').disabled = $('netJoin').disabled = n.busy;
+    if (on) {
+      $('netCode').textContent = n.code;
+      $('netPlayers').innerHTML = [...n.players.values()].map(p => `<div class="${p.pid === n.me ? 'me' : ''}"><b>${esc(p.name)}</b><span>${AIRCRAFT[p.ac] ? AIRCRAFT[p.ac].name : ''}</span>${p.k}/${p.d}</div>`).join('');
+    }
+    $('netMsg').textContent = n.status || '';
   }
 
   _applyLang() {
@@ -318,6 +355,7 @@ class Game {
   }
 
   showMenu() {
+    this.net.gone();
     this.state = 'menu';
     this.audio.startMusic();
     document.exitPointerLock && document.exitPointerLock();
@@ -350,6 +388,7 @@ class Game {
   _clearBattle() {
     for (const a of this.aircraft) a.dispose();
     this.aircraft = []; this.pilots = []; this.player = null;
+    this.net && this.net.clearGhosts();
     this.weapons && this.weapons.clear();
     this.effects && this.effects.clear();
   }
@@ -357,7 +396,8 @@ class Game {
   async start() {
     const s = this.settings;
     this.audio.stopMusic();
-    const need = [s.ac, ...(s.enemyAc !== 'random' ? [s.enemyAc] : [])].filter(id => !isAircraftLoaded(id));
+    const foe = s.mode !== 'dogfight' ? [] : s.enemyAc !== 'random' ? [s.enemyAc] : this.mobile ? [pick(MOBILE_POOL)] : [];
+    const need = [s.ac, ...foe].filter(id => !isAircraftLoaded(id));
     if (need.length) {
       const b = $('startBtn'), txt = b.textContent;
       b.textContent = t('Model yükleniyor…'); b.disabled = true;
@@ -384,7 +424,14 @@ class Game {
       p.setGear(true);
       p.fm.onGround = true;
       p.fm.throttle = 0.0; p.fm.engine = 0.25;
-      this._hint(t('Pistte: Shift ile gaz ver (art yakıcı için tam gaz), ~300 km/sa hızda S ile burnu kaldır. G: iniş takımı.'));
+      this._hint(this.mobile ? t('Pistte: soldaki gaz çubuğunu yukarı it, ~300 km/sa hızda burnu kaldır (telefonu kendine yatır ya da çubuğu aşağı çek). GEAR: iniş takımı.') : t('Pistte: Shift ile gaz ver (art yakıcı için tam gaz), ~300 km/sa hızda S ile burnu kaldır. G: iniş takımı.'));
+    } else if (s.mode === 'online') {
+      const a = Math.random() * Math.PI * 2, R = 6000 + Math.random() * 3000;
+      const pos = new THREE.Vector3(Math.cos(a) * R, 3000 + Math.random() * 1500, Math.sin(a) * R);
+      p.spawn(pos, Math.atan2(-pos.x, pos.z), 250, 0.9);
+      p.setGear(false);
+      this.net.respawned();
+      this._hint(this.mobile ? t('Online it dalaşı! TGT: hedef, WPN: silah, kilitlenince MSL: füze. Duraklatınca oyun durmaz.') : t('Online it dalaşı! T: hedef, R: silah, kilitlenince F: füze. Duraklatınca oyun durmaz.'));
     } else if (s.mode === 'free') {
       p.spawn(new THREE.Vector3(-6000, 2500, 6000), 45 * D2R, 230, 0.8);
       p.setGear(false);
@@ -399,8 +446,9 @@ class Game {
         this.aircraft.push(w); this.pilots.push(new AIPilot(this, w, DIFFICULTY.normal));
       }
       this._spawnWave();
-      this._hint(t('Dogfight! T: hedef, R: silah, kilitlenince F: füze. N: füze kamerası, Alt: serbest bakış.'));
+      this._hint(this.mobile ? t('Dogfight! TGT: hedef, WPN: silah, kilitlenince MSL: füze, FLR: flare.') : t('Dogfight! T: hedef, R: silah, kilitlenince F: füze. N: füze kamerası, Alt: serbest bakış.'));
     }
+    if (s.mode !== 'online') this.net.gone();
     this.aimFromAircraft();
     this.camQuat = p.fm.quat.clone();
     this.camPos = null;
@@ -415,6 +463,7 @@ class Game {
   _spawnWave() {
     const s = this.settings;
     this.wave++;
+    if (this.mobile && s.enemyAc === 'random') loadAircraft(pick(MOBILE_POOL)).catch(() => {});
     const n = Math.min(6, s.enemies + this.wave - 1);
     const count = this.wave === 1 ? s.enemies : n;
     const p = this.player;
@@ -456,6 +505,7 @@ class Game {
       this.hud.msg(attacker ? t('{who} seni düşürdü', { who: `${attacker.callsign} (${attacker.spec.name})` }) : t('Kaza: {info}', { info: t(info) }), '#ff4a3d', 6);
       this.missileCam = null; this.killCam = null;
       this.cam.deathT = 0;
+      this.net.kill(ac, attacker, info);
       setTimeout(() => this._showDead(attacker, info), 4000);
     } else {
       const who = attacker ? (attacker.isPlayer ? t('Sen') : attacker.callsign) : t('Kaza');
@@ -463,7 +513,7 @@ class Game {
       const byPlayer = (attacker && attacker.isPlayer) || (!attacker && ac.lastAttacker && ac.lastAttacker.isPlayer);
       if (byPlayer && ac.team !== 0) {
         this.stats.kills++;
-        const pts = Math.round((KILL_SCORE[ac.id] || 100) * (DIFF_MUL[this.settings.diff] || 1));
+        const pts = Math.round((KILL_SCORE[ac.id] || 100) * (this.online ? 1 : DIFF_MUL[this.settings.diff] || 1));
         this.stats.score += pts;
         this._saveBest();
         this.hud.msg(t('+{n} PUAN', { n: pts }), '#7affc1', 2.5);
@@ -481,6 +531,7 @@ class Game {
   }
 
   _saveBest() {
+    if (this.settings.mode === 'online') return;
     if (this.stats.score > this.best) { this.best = this.stats.score; localStorage.setItem('fsim-best', String(this.best)); }
   }
 
@@ -502,6 +553,7 @@ class Game {
   }
 
   onMissileLaunch(m) {
+    if (!m.owner.remote) this.net.missile(m);
     this.audio.missileLaunch(m.owner);
     if (m.target === this.player) this.hud.msg(t('{who} füze attı! ({m})', { who: m.owner.callsign, m: m.spec.name }), '#ff4a3d', 3);
     if (m.owner.isPlayer) this.lastMissile = m;
@@ -512,6 +564,14 @@ class Game {
     this._saveBest();
     $('deadTitle').textContent = attacker ? t('DÜŞÜRÜLDÜN') : t('KAZA');
     const sec = ((performance.now() - this.stats.start) / 1000) | 0;
+    if (this.online) {
+      const rows = [...this.net.players.values()].sort((a, b) => b.k - a.k || a.d - b.d)
+        .map(p => `${p.pid === this.net.me ? '<b style="color:#7affc1">' : ''}${esc(p.name)} — ${p.k}/${p.d}${p.pid === this.net.me ? '</b>' : ''}`).join('<br>');
+      $('stats').innerHTML = `${attacker ? `${esc(attacker.callsign)} — ${attacker.spec.name}` : t(info)}<br><br>${t('Skor tablosu')} (K/D)<br>${rows}`;
+      $('dead').classList.remove('hidden');
+      document.exitPointerLock && document.exitPointerLock();
+      return;
+    }
     const rec = this.stats.score > 0 && this.stats.score >= this.best ? ` <b style="color:#7affc1">${t('YENİ REKOR!')}</b>` : '';
     $('stats').innerHTML = `${attacker ? `${attacker.callsign} — ${attacker.spec.name}` : t(info)}<br>${t('Düşürülen')}: <b>${this.stats.kills}</b> · ${t('Dalga')}: ${this.wave} · ${t('Süre')}: ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}<br>${t('Skor')}: <b>${this.stats.score}</b> · ${t('Rekor')}: ${this.best}${rec}`;
     $('dead').classList.remove('hidden');
@@ -898,6 +958,8 @@ class Game {
       this.audio.update(rdt, null);
     } else if (this.state === 'play') {
       this._step(rdt);
+    } else if (this.state === 'pause' && this.online) {
+      this._step(rdt);
     } else if (this.state === 'pause') {
       this.hud.draw(this, 0);
       this.audio.update(rdt, null, { paused: true });
@@ -910,11 +972,12 @@ class Game {
       this.killCam.t -= rdt;
       if (this.killCam.t <= 0 || !this.player.alive || this.warn.missileWarn) { this.killCam = null; this.cam.init = false; }
     }
-    const tgtScale = this.killCam ? 0.3 : 1;
+    const tgtScale = this.killCam && !this.online ? 0.3 : 1;
     this.timeScale += (tgtScale - this.timeScale) * (1 - Math.exp(-(tgtScale < this.timeScale ? 12 : 4) * rdt));
     const dt = rdt * this.timeScale;
     const p = this.player;
-    if (p.alive) this._playerControls(dt); else p.firing = false;
+    if (p.alive && this.state === 'play') this._playerControls(dt);
+    else { p.firing = false; if (p.alive) { p.fm.input.pitch = 0; p.fm.input.roll = 0; p.fm.input.yaw = 0; } }
     for (const pi of this.pilots) pi.update(dt);
     for (const a of this.aircraft) a.update(dt);
     for (let i = 0; i < this.aircraft.length; i++) for (let j = i + 1; j < this.aircraft.length; j++) {
@@ -923,6 +986,7 @@ class Game {
       if (a.fm.pos.distanceTo(b.fm.pos) < (a.radius + b.radius) * 0.55) { a.damage(999, null); b.damage(999, null); }
     }
     this.weapons.update(dt);
+    this.net.update(rdt);
     this.effects.update(dt);
     this._updateABLight();
     this._gEffects(dt);
@@ -940,7 +1004,7 @@ class Game {
     this.warn = { missileWarn: mw, lockWarn: lw, pullUp, stall: p.alive && fm.stalled && fm.speed < 120, paused: false, cockpit: this.camModes[this.camMode] === 'cockpit' };
     if (p.alive && (!p.target || !p.target.alive)) {
       const en = this.aircraft.filter(a => a.alive && a.team !== p.team);
-      if (en.length && this.settings.mode === 'dogfight') { p.target = null; this._cycleTarget(); }
+      if (en.length && (this.settings.mode === 'dogfight' || this.online)) { p.target = null; this._cycleTarget(); }
     }
     if (this.settings.mode === 'dogfight' && p.alive && !this.waveEnding && !this.aircraft.some(a => a.team !== p.team && (a.alive || a.dying))) {
       this.waveEnding = true;

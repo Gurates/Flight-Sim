@@ -26,9 +26,9 @@ export const BLD_LAYOUT = {
   ],
 };
 
-export async function loadBuildingAssets(texMax, onProgress) {
+export async function loadBuildingAssets(texMax, onProgress, lite = false) {
   const loader = new GLTFLoader();
-  const keys = Object.keys(FILES);
+  const keys = Object.keys(FILES).filter(k => !lite || k !== 'nyc');
   const g = {};
   let done = 0;
   await Promise.all(keys.map(k => loader.loadAsync(FILES[k]).then(r => {
@@ -41,7 +41,7 @@ export async function loadBuildingAssets(texMax, onProgress) {
     core: prepCore(g.core),
     protos: [
       ...splitPack(g.pack).map((p, i) => ({ ...p, kind: 'pack', name: 'pack' + i })),
-      { ...makeProto(bake(g.nyc), NYC_SCALE), kind: 'nyc', name: 'nyc' },
+      ...(g.nyc ? [{ ...makeProto(bake(g.nyc), NYC_SCALE), kind: 'nyc', name: 'nyc' }] : []),
     ],
   };
 }

@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 
-export const IS_MOBILE = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
+export const IS_MOBILE = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0) || /[?&]mobile\b/.test(location.search);
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const D = 180 / Math.PI;
@@ -9,7 +9,7 @@ const cap = (el, e) => { try { el.setPointerCapture(e.pointerId); } catch (_) { 
 const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code }));
 
 const CSS = `
-#touch { position: fixed; inset: 0; z-index: 15; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+#touch { position: fixed; top: 0; bottom: env(safe-area-inset-bottom, 0px); left: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); right: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); z-index: 15; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
 #touch .tb { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; border-radius: 50%;
   background: rgba(10,20,16,.38); border: 1.5px solid rgba(122,255,193,.55); color: #c9ffe3; font: 700 11px Consolas, monospace; letter-spacing: 1px; touch-action: none; }
 #touch .tb.on { background: rgba(122,255,193,.35); color: #fff; }
@@ -90,7 +90,7 @@ export class TouchControls {
       this.ring.style.left = x + 'px'; this.ring.style.top = y + 'px';
       this.knob.style.left = kx + 'px'; this.knob.style.top = ky + 'px';
     };
-    this._stickHome = () => { const r = sz.getBoundingClientRect(); const x = 90, y = r.height - 90; place(x, y, x, y); };
+    this._stickHome = () => { const r = sz.getBoundingClientRect(); const x = Math.min(r.width - 70, 175), y = r.height - 80; place(x, y, x, y); };
     sz.addEventListener('pointerdown', (e) => {
       e.preventDefault(); cap(sz, e);
       const r = sz.getBoundingClientRect();

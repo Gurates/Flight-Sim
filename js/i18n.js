@@ -80,6 +80,17 @@ const EN = {
   'DALGA {n} TAMAMLANDI  +{b}': 'WAVE {n} COMPLETE  +{b}',
   'Gövde üstü iniş': 'Belly landing', 'Araziye çarpma': 'Hit the terrain', 'Sert iniş': 'Hard landing',
   'SKOR': 'SCORE', 'DALGA': 'WAVE', 'DÜŞMAN': 'ENEMY', 'REKOR': 'BEST',
+  'Çağrı adı': 'Callsign', 'Yeni oda': 'New room', 'Oda oluştur': 'Create room', 'Oda kodu': 'Room code', 'Katıl': 'Join',
+  'Odadan ayrıl': 'Leave room', 'Kodu arkadaşlarınla paylaş. Herkes BAŞLA ile savaşa katılır.': 'Share the code with friends. Everyone joins the fight with START.',
+  'Bağlanıyor…': 'Connecting…', 'Oda bulunamadı': 'Room not found', 'Oda dolu': 'Room is full', 'Sürüm uyumsuz': 'Version mismatch',
+  'Bağlantı zaman aşımı': 'Connection timed out', 'Geçersiz oda kodu': 'Invalid room code', 'Bağlantı hatası: {msg}': 'Connection error: {msg}',
+  'PeerJS yüklenemedi (internet bağlantısı gerekli)': 'Could not load PeerJS (internet connection required)',
+  'Oda kapandı: kurucu ayrıldı': 'Room closed: host left', '{name} odaya katıldı': '{name} joined the room', '{name} odadan ayrıldı': '{name} left the room',
+  'Önce bir oda oluşturun veya bir odaya katılın': 'Create or join a room first', 'Skor tablosu': 'Scoreboard', 'ODA': 'ROOM',
+  'Online it dalaşı! T: hedef, R: silah, kilitlenince F: füze. Duraklatınca oyun durmaz.': 'Online dogfight! T: target, R: weapon, F: missile when locked. Pausing does not stop the game.',
+  'Pistte: soldaki gaz çubuğunu yukarı it, ~300 km/sa hızda burnu kaldır (telefonu kendine yatır ya da çubuğu aşağı çek). GEAR: iniş takımı.': 'On the runway: push the throttle on the left up, at ~300 km/h raise the nose (tilt the phone toward you or pull the stick down). GEAR: landing gear.',
+  'Online it dalaşı! TGT: hedef, WPN: silah, kilitlenince MSL: füze. Duraklatınca oyun durmaz.': 'Online dogfight! TGT: target, WPN: weapon, MSL: missile when locked. Pausing does not stop the game.',
+  'Dogfight! TGT: hedef, WPN: silah, kilitlenince MSL: füze, FLR: flare.': 'Dogfight! TGT: target, WPN: weapon, MSL: missile when locked, FLR: flares.',
   'İKMAL TAMAMLANDI': 'REARM COMPLETE', 'İKMAL / ONARIM': 'REARM / REPAIR', 'HASAR DURUMU': 'DAMAGE',
 };
 
